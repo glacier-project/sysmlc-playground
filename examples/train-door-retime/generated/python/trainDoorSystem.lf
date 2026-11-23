@@ -1,0 +1,202 @@
+target Python {
+  files: ["trainDoorSystem_types.py"],
+}
+
+preamble {=
+  import logging
+  import trainDoorSystem_types as _sysmlc_types
+  class _SysmlcTrace(logging.Formatter):
+      def format(self, record):
+          return f"[{lf.time.logical_elapsed() / 1e9:5.2f} s] {record.getMessage()}"
+  _sysmlc_log = logging.getLogger("sysmlc")
+  if not _sysmlc_log.handlers:
+      _sysmlc_log.addHandler(logging.StreamHandler())
+      _sysmlc_log.handlers[0].setFormatter(_SysmlcTrace())
+      _sysmlc_log.propagate = False
+  if _sysmlc_log.level == logging.NOTSET:
+      _sysmlc_log.setLevel(logging.DEBUG)
+=}
+
+reactor Door {
+  input OpenRequest
+  input Motion
+  input CloseRequest
+  output current_state
+  output Opened
+  state closed_fired = {= False =}
+  state opened_fired = {= False =}
+  state blocked_fired = {= False =}
+  state _t_blocked_due = {= None =}
+  initial mode closed {
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered Door.closed")
+      current_state.set("closed")
+      self.closed_fired = False
+    =}
+    reaction(OpenRequest) -> reset(opened) {=
+      if not self.closed_fired:
+          _sysmlc_log.debug("exited Door.closed")
+          opened.set()
+          self.closed_fired = True
+    =}
+    reaction(Motion) -> reset(blocked) {=
+      if not self.closed_fired:
+          _sysmlc_log.debug("exited Door.closed")
+          blocked.set()
+          self.closed_fired = True
+    =}
+  }
+  mode opened {
+    reaction(reset, startup) -> current_state, Opened {=
+      _sysmlc_log.debug("entered Door.opened")
+      current_state.set("opened")
+      if Opened.is_present:
+          raise RuntimeError("multiple modeled events on LF port Opened at the same tag; event coalescing is not supported")
+      Opened.set(True)
+      self.opened_fired = False
+    =}
+    reaction(CloseRequest) -> reset(closed) {=
+      if not self.opened_fired:
+          _sysmlc_log.debug("exited Door.opened")
+          closed.set()
+          self.opened_fired = True
+    =}
+    reaction(Motion) -> reset(blocked) {=
+      if not self.opened_fired:
+          _sysmlc_log.debug("exited Door.opened")
+          blocked.set()
+          self.opened_fired = True
+    =}
+  }
+  mode blocked {
+    timer t_blocked(1 sec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered Door.blocked")
+      current_state.set("blocked")
+      self._t_blocked_due = lf.time.logical_elapsed() + 1000000000
+      self.blocked_fired = False
+    =}
+    reaction(Motion) -> reset(blocked) {=
+      if not self.blocked_fired:
+          _sysmlc_log.debug("exited Door.blocked")
+          blocked.set()
+          self.blocked_fired = True
+    =}
+    reaction(t_blocked) -> reset(closed) {=
+      if not self.blocked_fired:
+          if lf.time.logical_elapsed() == self._t_blocked_due:
+              self._t_blocked_due = None
+              _sysmlc_log.debug("exited Door.blocked")
+              closed.set()
+              self.blocked_fired = True
+    =}
+  }
+}
+
+reactor Tester {
+  input Opened
+  output current_state
+  output Motion
+  output OpenRequest
+  state verdict = {= 0 =}
+  state earlyRequest_fired = {= False =}
+  state lateRequest_fired = {= False =}
+  reaction(startup) {=
+    assert self.verdict == 0, "SysML constraint violated: {\"reactor\":\"Tester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"TrainDoorRetime::TesterBehavior\"}"
+  =}
+  initial mode waiting {
+    timer t_waiting(500 msec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered Tester.waiting")
+      current_state.set("waiting")
+    =}
+    reaction(t_waiting) -> reset(moved), Motion {=
+      _sysmlc_log.debug("exited Tester.waiting")
+      if Motion.is_present:
+          raise RuntimeError("multiple modeled events on LF port Motion at the same tag; event coalescing is not supported")
+      Motion.set(True)
+      moved.set()
+    =}
+  }
+  mode moved {
+    timer t_moved(1 sec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered Tester.moved")
+      current_state.set("moved")
+    =}
+    reaction(t_moved) -> reset(earlyRequest), OpenRequest {=
+      _sysmlc_log.debug("exited Tester.moved")
+      if OpenRequest.is_present:
+          raise RuntimeError("multiple modeled events on LF port OpenRequest at the same tag; event coalescing is not supported")
+      OpenRequest.set(True)
+      earlyRequest.set()
+    =}
+  }
+  mode earlyRequest {
+    timer t_earlyRequest(1500 msec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered Tester.earlyRequest")
+      current_state.set("earlyRequest")
+      self.earlyRequest_fired = False
+    =}
+    reaction(t_earlyRequest) -> reset(lateRequest), OpenRequest {=
+      if not self.earlyRequest_fired:
+          _sysmlc_log.debug("exited Tester.earlyRequest")
+          if OpenRequest.is_present:
+              raise RuntimeError("multiple modeled events on LF port OpenRequest at the same tag; event coalescing is not supported")
+          OpenRequest.set(True)
+          lateRequest.set()
+          self.earlyRequest_fired = True
+    =}
+    reaction(Opened) -> reset(fail) {=
+      if not self.earlyRequest_fired:
+          _sysmlc_log.debug("exited Tester.earlyRequest")
+          fail.set()
+          self.earlyRequest_fired = True
+    =}
+  }
+  mode lateRequest {
+    timer t_lateRequest(1 sec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered Tester.lateRequest")
+      current_state.set("lateRequest")
+      self.lateRequest_fired = False
+    =}
+    reaction(Opened) -> reset(done) {=
+      if not self.lateRequest_fired:
+          _sysmlc_log.debug("exited Tester.lateRequest")
+          done.set()
+          self.lateRequest_fired = True
+    =}
+    reaction(t_lateRequest) -> reset(fail) {=
+      if not self.lateRequest_fired:
+          _sysmlc_log.debug("exited Tester.lateRequest")
+          fail.set()
+          self.lateRequest_fired = True
+    =}
+  }
+  mode fail {
+    reaction(reset, startup) -> current_state, reset(done) {=
+      _sysmlc_log.debug("entered Tester.fail")
+      current_state.set("fail")
+      self.verdict = 1
+      assert self.verdict == 0, "SysML constraint violated: {\"reactor\":\"Tester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"TrainDoorRetime::TesterBehavior\"}"
+      _sysmlc_log.debug("exited Tester.fail")
+      done.set()
+    =}
+  }
+  mode done {
+    reaction(reset, startup) -> current_state {=
+      current_state.set("done")
+      request_stop()
+    =}
+  }
+}
+
+main reactor {
+  door = new Door()
+  tb = new Tester()
+  door.Opened -> tb.Opened
+  tb.Motion -> door.Motion
+  tb.OpenRequest -> door.OpenRequest
+}

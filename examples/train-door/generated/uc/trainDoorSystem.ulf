@@ -1,0 +1,242 @@
+preamble {=
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include "trainDoorSystem_types.h"
+  typedef enum { SYSMLC_CLOSED, SYSMLC_OPEN, SYSMLC_HOLDING } sysmlc_slot_t;
+  typedef struct { sysmlc_slot_t slot; int key; tag_t tag; sysmlc_payload_t value; } sysmlc_pending_t;
+  typedef enum { SYSMLC_IDLE, SYSMLC_ANCESTOR, SYSMLC_SELECTED } sysmlc_selection_state_t;
+  typedef struct { sysmlc_selection_state_t state; int key; sysmlc_payload_t value; } sysmlc_selection_t;
+  typedef enum { SYSMLC_DECLINED, SYSMLC_HELD, SYSMLC_ACCEPTED } sysmlc_outcome_t;
+  typedef struct { sysmlc_outcome_t outcome; tag_t tag; } sysmlc_consumption_t;
+  typedef struct { bool active; tag_t tag; sysmlc_payload_t value; } sysmlc_wait_t;
+=}
+
+reactor Door {
+  input OpenRequest: bool
+  input Motion: bool
+  input CloseRequest: bool
+  output current_state: {= const char* =}
+  output Opened: bool
+  state closed_fired: bool = {= false =}
+  state opened_fired: bool = {= false =}
+  state blocked_fired: bool = {= false =}
+  state _t_blocked_due: instant_t = {= NEVER =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  initial mode closed {
+    reaction(startup) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Door.closed");
+        lf_set(current_state, ("closed"));
+        self->closed_fired = false;
+      }
+    =}
+    reaction(reset) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Door.closed");
+        lf_set(current_state, ("closed"));
+        self->closed_fired = false;
+      }
+    =}
+    reaction(OpenRequest) -> reset(opened) {=
+      if (!self->closed_fired) {
+        LF_DEBUG(ENV, "%s", "exited Door.closed");
+        lf_set_mode(opened);
+        self->closed_fired = true;
+      }
+    =}
+    reaction(Motion) -> reset(blocked) {=
+      if (!self->closed_fired) {
+        LF_DEBUG(ENV, "%s", "exited Door.closed");
+        lf_set_mode(blocked);
+        self->closed_fired = true;
+      }
+    =}
+  }
+  mode opened {
+    reaction(reset) -> current_state, Opened {=
+      LF_DEBUG(ENV, "%s", "entered Door.opened");
+      lf_set(current_state, ("opened"));
+      if (lf_is_present(Opened)) {
+        throw("multiple modeled events on LF port Opened at the same tag; event coalescing is not supported");
+      }
+      lf_set(Opened, (true));
+      self->opened_fired = false;
+    =}
+    reaction(CloseRequest) -> reset(closed) {=
+      if (!self->opened_fired) {
+        LF_DEBUG(ENV, "%s", "exited Door.opened");
+        lf_set_mode(closed);
+        self->opened_fired = true;
+      }
+    =}
+    reaction(Motion) -> reset(blocked) {=
+      if (!self->opened_fired) {
+        LF_DEBUG(ENV, "%s", "exited Door.opened");
+        lf_set_mode(blocked);
+        self->opened_fired = true;
+      }
+    =}
+  }
+  mode blocked {
+    timer t_blocked(2 sec)
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered Door.blocked");
+      lf_set(current_state, ("blocked"));
+      self->_t_blocked_due = env->get_elapsed_logical_time(env) + 2000000000;
+      self->blocked_fired = false;
+    =}
+    reaction(Motion) -> reset(blocked) {=
+      if (!self->blocked_fired) {
+        LF_DEBUG(ENV, "%s", "exited Door.blocked");
+        lf_set_mode(blocked);
+        self->blocked_fired = true;
+      }
+    =}
+    reaction(t_blocked) -> reset(closed) {=
+      if (!self->blocked_fired) {
+        if (env->get_elapsed_logical_time(env) == self->_t_blocked_due) {
+          self->_t_blocked_due = NEVER;
+          LF_DEBUG(ENV, "%s", "exited Door.blocked");
+          lf_set_mode(closed);
+          self->blocked_fired = true;
+        }
+      }
+    =}
+  }
+}
+
+reactor Tester {
+  input Opened: bool
+  output current_state: {= const char* =}
+  output Motion: bool
+  output OpenRequest: bool
+  state verdict: int32_t = {= 0 =}
+  state earlyRequest_fired: bool = {= false =}
+  state lateRequest_fired: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  reaction(startup) {=
+    if (!(self->verdict == 0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"Tester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"TrainDoor::TesterBehavior\"}");
+      exit(1);
+    }
+  =}
+  initial mode waiting {
+    timer t_waiting(500 msec)
+    reaction(startup) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Tester.waiting");
+        lf_set(current_state, ("waiting"));
+      }
+    =}
+    reaction(reset) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Tester.waiting");
+        lf_set(current_state, ("waiting"));
+      }
+    =}
+    reaction(t_waiting) -> reset(moved), Motion {=
+      LF_DEBUG(ENV, "%s", "exited Tester.waiting");
+      if (lf_is_present(Motion)) {
+        throw("multiple modeled events on LF port Motion at the same tag; event coalescing is not supported");
+      }
+      lf_set(Motion, (true));
+      lf_set_mode(moved);
+    =}
+  }
+  mode moved {
+    timer t_moved(1 sec)
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered Tester.moved");
+      lf_set(current_state, ("moved"));
+    =}
+    reaction(t_moved) -> reset(earlyRequest), OpenRequest {=
+      LF_DEBUG(ENV, "%s", "exited Tester.moved");
+      if (lf_is_present(OpenRequest)) {
+        throw("multiple modeled events on LF port OpenRequest at the same tag; event coalescing is not supported");
+      }
+      lf_set(OpenRequest, (true));
+      lf_set_mode(earlyRequest);
+    =}
+  }
+  mode earlyRequest {
+    timer t_earlyRequest(1500 msec)
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered Tester.earlyRequest");
+      lf_set(current_state, ("earlyRequest"));
+      self->earlyRequest_fired = false;
+    =}
+    reaction(t_earlyRequest) -> reset(lateRequest), OpenRequest {=
+      if (!self->earlyRequest_fired) {
+        LF_DEBUG(ENV, "%s", "exited Tester.earlyRequest");
+        if (lf_is_present(OpenRequest)) {
+          throw("multiple modeled events on LF port OpenRequest at the same tag; event coalescing is not supported");
+        }
+        lf_set(OpenRequest, (true));
+        lf_set_mode(lateRequest);
+        self->earlyRequest_fired = true;
+      }
+    =}
+    reaction(Opened) -> reset(fail) {=
+      if (!self->earlyRequest_fired) {
+        LF_DEBUG(ENV, "%s", "exited Tester.earlyRequest");
+        lf_set_mode(fail);
+        self->earlyRequest_fired = true;
+      }
+    =}
+  }
+  mode lateRequest {
+    timer t_lateRequest(1 sec)
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered Tester.lateRequest");
+      lf_set(current_state, ("lateRequest"));
+      self->lateRequest_fired = false;
+    =}
+    reaction(Opened) -> reset(done) {=
+      if (!self->lateRequest_fired) {
+        LF_DEBUG(ENV, "%s", "exited Tester.lateRequest");
+        lf_set_mode(done);
+        self->lateRequest_fired = true;
+      }
+    =}
+    reaction(t_lateRequest) -> reset(fail) {=
+      if (!self->lateRequest_fired) {
+        LF_DEBUG(ENV, "%s", "exited Tester.lateRequest");
+        lf_set_mode(fail);
+        self->lateRequest_fired = true;
+      }
+    =}
+  }
+  mode fail {
+    reaction(reset) -> current_state, reset(done) {=
+      LF_DEBUG(ENV, "%s", "entered Tester.fail");
+      lf_set(current_state, ("fail"));
+      self->verdict = 1;
+      if (!(self->verdict == 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"Tester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"TrainDoor::TesterBehavior\"}");
+        exit(1);
+      }
+      LF_DEBUG(ENV, "%s", "exited Tester.fail");
+      lf_set_mode(done);
+    =}
+  }
+  mode done {
+    reaction(reset) -> current_state {=
+      lf_set(current_state, ("done"));
+      env->request_shutdown(env, 0);
+    =}
+  }
+}
+
+@platform("native")
+@logging("ERROR")
+main reactor {
+  door = new Door()
+  tb = new Tester()
+  door.Opened -> tb.Opened
+  tb.Motion -> door.Motion
+  tb.OpenRequest -> door.OpenRequest
+}

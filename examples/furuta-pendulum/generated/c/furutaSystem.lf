@@ -1,0 +1,266 @@
+target C {
+  fast: true,
+  timeout: 20 sec,
+  files: ["furutaSystem_types.h", "furuta_physics.c", "furuta_physics.h"],
+  cmake-include: "furutaSystem_types.cmake",
+}
+
+preamble {=
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include <math.h>
+  #include "furutaSystem_types.h"
+  #include "furuta_physics.h"
+  typedef enum { SYSMLC_CLOSED, SYSMLC_OPEN, SYSMLC_HOLDING } sysmlc_slot_t;
+  typedef struct { sysmlc_slot_t slot; int key; tag_t tag; sysmlc_payload_t value; } sysmlc_pending_t;
+  typedef enum { SYSMLC_IDLE, SYSMLC_ANCESTOR, SYSMLC_SELECTED } sysmlc_selection_state_t;
+  typedef struct { sysmlc_selection_state_t state; int key; sysmlc_payload_t value; } sysmlc_selection_t;
+  typedef enum { SYSMLC_DECLINED, SYSMLC_HELD, SYSMLC_ACCEPTED } sysmlc_outcome_t;
+  typedef struct { sysmlc_outcome_t outcome; tag_t tag; } sysmlc_consumption_t;
+  typedef struct { bool active; tag_t tag; sysmlc_payload_t value; } sysmlc_wait_t;
+=}
+
+reactor PendulumSim {
+  input Control: furuta_pendulum_deterministic_control_t
+  output current_state: string
+  output AngleReading: furuta_pendulum_deterministic_angle_reading_t
+  state x: furuta_pendulum_deterministic_pendulum_state_t = {= (furuta_pendulum_deterministic_pendulum_state_t){ .theta = -3.14159, .d_theta = 0.0, .phi = 0.0, .d_phi = 0.0 } =}
+  state latest_u: double = {= 0.0 =}
+  initial mode running {
+    timer t_running(5 msec)
+    reaction(reset, startup) -> current_state {=
+      LF_PRINT_DEBUG("%s", "entered PendulumSim.running");
+      lf_set(current_state, ("running"));
+    =}
+    reaction(t_running) -> reset(broadcasting) {=
+      LF_PRINT_DEBUG("%s", "exited PendulumSim.running");
+      self->x = step(self->x, self->latest_u, 0.005);
+      lf_set_mode(broadcasting);
+    =}
+  }
+  mode broadcasting {
+    reaction(reset, startup) -> current_state, AngleReading {=
+      LF_PRINT_DEBUG("%s", "entered PendulumSim.broadcasting");
+      lf_set(current_state, ("broadcasting"));
+      if (AngleReading->is_present) {
+        lf_print_error_and_exit("%s", "multiple modeled events on LF port AngleReading at the same tag; event coalescing is not supported");
+      }
+      lf_set(AngleReading, ((furuta_pendulum_deterministic_angle_reading_t){ .theta = restrict_angle(self->x.theta), .d_theta = self->x.d_theta, .phi = self->x.phi, .d_phi = self->x.d_phi }));
+    =}
+    reaction(Control) -> reset(running) {=
+      LF_PRINT_DEBUG("%s", "exited PendulumSim.broadcasting");
+      self->latest_u = Control->value.u;
+      lf_set_mode(running);
+    =}
+  }
+}
+
+reactor Controller {
+  input AngleReading: furuta_pendulum_deterministic_angle_reading_t
+  output current_state: string
+  output Control: furuta_pendulum_deterministic_control_t
+  output Balanced: bool
+  state u: double = {= 0.0 =}
+  initial mode swingUp {
+    reaction(reset, startup) -> current_state {=
+      LF_PRINT_DEBUG("%s", "entered Controller.swingUp");
+      lf_set(current_state, ("swingUp"));
+    =}
+    reaction(AngleReading) -> reset(sendSwingUpToCatching), reset(sendSwingUp) {=
+      if (fabs(AngleReading->value.theta) < 0.1) {
+        LF_PRINT_DEBUG("%s", "exited Controller.swingUp");
+        lf_set_mode(sendSwingUpToCatching);
+      } else if (fabs(AngleReading->value.theta) >= 0.1) {
+        LF_PRINT_DEBUG("%s", "exited Controller.swingUp");
+        self->u = swingup_torque(AngleReading->value);
+        lf_set_mode(sendSwingUp);
+      }
+    =}
+  }
+  mode catching {
+    reaction(reset, startup) -> current_state {=
+      LF_PRINT_DEBUG("%s", "entered Controller.catching");
+      lf_set(current_state, ("catching"));
+    =}
+    reaction(AngleReading) -> reset(sendCatchingToStabilizing), reset(sendCatchingToSwingUp), reset(sendCatching), Balanced {=
+      if (fabs(AngleReading->value.d_phi) < 0.05) {
+        LF_PRINT_DEBUG("%s", "exited Controller.catching");
+        if (Balanced->is_present) {
+          lf_print_error_and_exit("%s", "multiple modeled events on LF port Balanced at the same tag; event coalescing is not supported");
+        }
+        lf_set(Balanced, (true));
+        lf_set_mode(sendCatchingToStabilizing);
+      } else if (fabs(AngleReading->value.theta) > 0.2 && fabs(AngleReading->value.d_phi) >= 0.05) {
+        LF_PRINT_DEBUG("%s", "exited Controller.catching");
+        lf_set_mode(sendCatchingToSwingUp);
+      } else if (fabs(AngleReading->value.d_phi) >= 0.05 && fabs(AngleReading->value.theta) <= 0.2) {
+        LF_PRINT_DEBUG("%s", "exited Controller.catching");
+        self->u = catch_torque(AngleReading->value);
+        lf_set_mode(sendCatching);
+      }
+    =}
+  }
+  mode stabilizing {
+    reaction(reset, startup) -> current_state {=
+      LF_PRINT_DEBUG("%s", "entered Controller.stabilizing");
+      lf_set(current_state, ("stabilizing"));
+    =}
+    reaction(AngleReading) -> reset(sendStabilizingToSwingUp), reset(sendStabilizing) {=
+      if (fabs(AngleReading->value.theta) > 0.2) {
+        LF_PRINT_DEBUG("%s", "exited Controller.stabilizing");
+        lf_set_mode(sendStabilizingToSwingUp);
+      } else if (fabs(AngleReading->value.theta) <= 0.2) {
+        LF_PRINT_DEBUG("%s", "exited Controller.stabilizing");
+        self->u = stabilize_torque(AngleReading->value);
+        lf_set_mode(sendStabilizing);
+      }
+    =}
+  }
+  mode sendSwingUp {
+    reaction(reset, startup) -> current_state, reset(swingUp), Control {=
+      LF_PRINT_DEBUG("%s", "entered Controller.sendSwingUp");
+      lf_set(current_state, ("sendSwingUp"));
+      if (Control->is_present) {
+        lf_print_error_and_exit("%s", "multiple modeled events on LF port Control at the same tag; event coalescing is not supported");
+      }
+      lf_set(Control, ((furuta_pendulum_deterministic_control_t){ .u = self->u }));
+      LF_PRINT_DEBUG("%s", "exited Controller.sendSwingUp");
+      lf_set_mode(swingUp);
+    =}
+  }
+  mode sendSwingUpToCatching {
+    reaction(reset, startup) -> current_state, reset(catching), Control {=
+      LF_PRINT_DEBUG("%s", "entered Controller.sendSwingUpToCatching");
+      lf_set(current_state, ("sendSwingUpToCatching"));
+      if (Control->is_present) {
+        lf_print_error_and_exit("%s", "multiple modeled events on LF port Control at the same tag; event coalescing is not supported");
+      }
+      lf_set(Control, ((furuta_pendulum_deterministic_control_t){ .u = self->u }));
+      LF_PRINT_DEBUG("%s", "exited Controller.sendSwingUpToCatching");
+      lf_set_mode(catching);
+    =}
+  }
+  mode sendCatching {
+    reaction(reset, startup) -> current_state, reset(catching), Control {=
+      LF_PRINT_DEBUG("%s", "entered Controller.sendCatching");
+      lf_set(current_state, ("sendCatching"));
+      if (Control->is_present) {
+        lf_print_error_and_exit("%s", "multiple modeled events on LF port Control at the same tag; event coalescing is not supported");
+      }
+      lf_set(Control, ((furuta_pendulum_deterministic_control_t){ .u = self->u }));
+      LF_PRINT_DEBUG("%s", "exited Controller.sendCatching");
+      lf_set_mode(catching);
+    =}
+  }
+  mode sendCatchingToStabilizing {
+    reaction(reset, startup) -> current_state, reset(stabilizing), Control {=
+      LF_PRINT_DEBUG("%s", "entered Controller.sendCatchingToStabilizing");
+      lf_set(current_state, ("sendCatchingToStabilizing"));
+      if (Control->is_present) {
+        lf_print_error_and_exit("%s", "multiple modeled events on LF port Control at the same tag; event coalescing is not supported");
+      }
+      lf_set(Control, ((furuta_pendulum_deterministic_control_t){ .u = self->u }));
+      LF_PRINT_DEBUG("%s", "exited Controller.sendCatchingToStabilizing");
+      lf_set_mode(stabilizing);
+    =}
+  }
+  mode sendCatchingToSwingUp {
+    reaction(reset, startup) -> current_state, reset(swingUp), Control {=
+      LF_PRINT_DEBUG("%s", "entered Controller.sendCatchingToSwingUp");
+      lf_set(current_state, ("sendCatchingToSwingUp"));
+      if (Control->is_present) {
+        lf_print_error_and_exit("%s", "multiple modeled events on LF port Control at the same tag; event coalescing is not supported");
+      }
+      lf_set(Control, ((furuta_pendulum_deterministic_control_t){ .u = self->u }));
+      LF_PRINT_DEBUG("%s", "exited Controller.sendCatchingToSwingUp");
+      lf_set_mode(swingUp);
+    =}
+  }
+  mode sendStabilizing {
+    reaction(reset, startup) -> current_state, reset(stabilizing), Control {=
+      LF_PRINT_DEBUG("%s", "entered Controller.sendStabilizing");
+      lf_set(current_state, ("sendStabilizing"));
+      if (Control->is_present) {
+        lf_print_error_and_exit("%s", "multiple modeled events on LF port Control at the same tag; event coalescing is not supported");
+      }
+      lf_set(Control, ((furuta_pendulum_deterministic_control_t){ .u = self->u }));
+      LF_PRINT_DEBUG("%s", "exited Controller.sendStabilizing");
+      lf_set_mode(stabilizing);
+    =}
+  }
+  mode sendStabilizingToSwingUp {
+    reaction(reset, startup) -> current_state, reset(swingUp), Control {=
+      LF_PRINT_DEBUG("%s", "entered Controller.sendStabilizingToSwingUp");
+      lf_set(current_state, ("sendStabilizingToSwingUp"));
+      if (Control->is_present) {
+        lf_print_error_and_exit("%s", "multiple modeled events on LF port Control at the same tag; event coalescing is not supported");
+      }
+      lf_set(Control, ((furuta_pendulum_deterministic_control_t){ .u = self->u }));
+      LF_PRINT_DEBUG("%s", "exited Controller.sendStabilizingToSwingUp");
+      lf_set_mode(swingUp);
+    =}
+  }
+}
+
+reactor Monitor {
+  input Balanced: bool
+  output current_state: string
+  state verdict: int32_t = {= 0 =}
+  state waiting_fired: bool = {= false =}
+  reaction(startup) {=
+    if (!(self->verdict == 0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"Monitor\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"FurutaPendulumDeterministic::FurutaMonitor\"}");
+      exit(1);
+    }
+  =}
+  initial mode waiting {
+    timer t_waiting(15 sec)
+    reaction(reset, startup) -> current_state {=
+      LF_PRINT_DEBUG("%s", "entered Monitor.waiting");
+      lf_set(current_state, ("waiting"));
+      self->waiting_fired = false;
+    =}
+    reaction(Balanced) -> reset(done) {=
+      if (!self->waiting_fired) {
+        LF_PRINT_DEBUG("%s", "exited Monitor.waiting");
+        lf_set_mode(done);
+        self->waiting_fired = true;
+      }
+    =}
+    reaction(t_waiting) -> reset(fail) {=
+      if (!self->waiting_fired) {
+        LF_PRINT_DEBUG("%s", "exited Monitor.waiting");
+        lf_set_mode(fail);
+        self->waiting_fired = true;
+      }
+    =}
+  }
+  mode fail {
+    reaction(reset, startup) -> current_state, reset(done) {=
+      LF_PRINT_DEBUG("%s", "entered Monitor.fail");
+      lf_set(current_state, ("fail"));
+      self->verdict = 1;
+      if (!(self->verdict == 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"Monitor\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"FurutaPendulumDeterministic::FurutaMonitor\"}");
+        exit(1);
+      }
+      LF_PRINT_DEBUG("%s", "exited Monitor.fail");
+      lf_set_mode(done);
+    =}
+  }
+  mode done {
+    reaction(reset, startup) -> current_state {=
+      lf_set(current_state, ("done"));
+      lf_request_stop();
+    =}
+  }
+}
+
+main reactor {
+  sim = new PendulumSim()
+  ctrl = new Controller()
+  mon = new Monitor()
+  sim.AngleReading -> ctrl.AngleReading
+  ctrl.Control -> sim.Control
+  ctrl.Balanced -> mon.Balanced
+}

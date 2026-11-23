@@ -1,0 +1,9 @@
+.env
+env.local.sh
+.venv/
+build/
+bin/
+src-gen/
+include/
+*.log
+__pycache__/

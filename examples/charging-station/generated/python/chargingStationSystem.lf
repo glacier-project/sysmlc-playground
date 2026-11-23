@@ -1,0 +1,406 @@
+target Python {
+  fast: true,
+  files: ["chargingStationSystem_types.py"],
+}
+
+preamble {=
+  import logging
+  import chargingStationSystem_types as _sysmlc_types
+  class _SysmlcTrace(logging.Formatter):
+      def format(self, record):
+          return f"[{lf.time.logical_elapsed() / 1e9:5.2f} s] {record.getMessage()}"
+  _sysmlc_log = logging.getLogger("sysmlc")
+  if not _sysmlc_log.handlers:
+      _sysmlc_log.addHandler(logging.StreamHandler())
+      _sysmlc_log.handlers[0].setFormatter(_SysmlcTrace())
+      _sysmlc_log.propagate = False
+  if _sysmlc_log.level == logging.NOTSET:
+      _sysmlc_log.setLevel(logging.DEBUG)
+=}
+
+reactor ChargingStation_handshake {
+  input _entry_order
+  output completed
+  output current_state
+  initial mode checkCable {
+    timer t_checkCable(300 msec)
+    reaction(reset, startup) _entry_order -> current_state {=
+      _sysmlc_log.debug("entered ChargingStation.checkCable")
+      current_state.set("checkCable")
+    =}
+    reaction(t_checkCable) -> reset(lockConnector) {=
+      _sysmlc_log.debug("exited ChargingStation.checkCable")
+      lockConnector.set()
+    =}
+  }
+  mode lockConnector {
+    timer t_lockConnector(400 msec)
+    reaction(reset, startup) _entry_order -> current_state {=
+      _sysmlc_log.debug("entered ChargingStation.lockConnector")
+      current_state.set("lockConnector")
+    =}
+    reaction(t_lockConnector) -> reset(done) {=
+      _sysmlc_log.debug("exited ChargingStation.lockConnector")
+      done.set()
+    =}
+  }
+  mode done {
+    reaction(reset, startup) _entry_order -> current_state, completed {=
+      current_state.set("done")
+      completed.set(True)
+    =}
+  }
+}
+
+reactor ChargingStation(targetEnergy = {= 22.0 =}, rampRate = {= 4.0 =}, bulkRate = {= 11.0 =}, topOffRate = {= 3.0 =}, tempLimit = {= 70.0 =}, coolThreshold = {= 55.0 =}, maxAuthRetries = {= 2 =}) {
+  input PlugIn
+  input AuthResult
+  input StopRequest
+  input Reset
+  output current_state
+  output SessionReport
+  state authTimeout = {= 2.0 =}
+  state sessionEnergy = {= 0.0 =}
+  state totalEnergy = {= 0.0 =}
+  state temperature = {= 30.0 =}
+  state sessions = {= 0 =}
+  state authRetries = {= 0 =}
+  state authorizing_fired = {= False =}
+  state rampUp_fired = {= False =}
+  state _t_rampUp_due = {= None =}
+  state bulk_fired = {= False =}
+  state _t_bulk_due = {= None =}
+  state cooling_fired = {= False =}
+  state _t_cooling_due = {= None =}
+  state topOff_fired = {= False =}
+  state _t_topOff_due = {= None =}
+  reaction(startup) {=
+    assert self.sessionEnergy >= 0.0 and self.sessionEnergy <= self.targetEnergy and self.totalEnergy >= 0.0, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":0,\"scope\":\"\",\"name\":\"energyAccounting\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+    assert self.temperature >= 0.0 and self.temperature <= self.tempLimit + 10.0, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":1,\"scope\":\"\",\"name\":\"thermalEnvelope\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+    assert self.authRetries >= 0 and self.authRetries <= self.maxAuthRetries + 1, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":2,\"scope\":\"\",\"name\":\"retryBudget\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+  =}
+  initial mode idle {
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered ChargingStation.idle")
+      current_state.set("idle")
+    =}
+    reaction(PlugIn) -> reset(handshake) {=
+      _sysmlc_log.debug("exited ChargingStation.idle")
+      handshake.set()
+    =}
+  }
+  mode handshake {
+    c_handshake = new ChargingStation_handshake()
+    reaction(reset, startup) -> current_state, c_handshake._entry_order {=
+      _sysmlc_log.debug("entered ChargingStation.handshake")
+      current_state.set("handshake")
+    =}
+    reaction(c_handshake.current_state) -> current_state {=
+      current_state.set("handshake." + c_handshake.current_state.value)
+    =}
+    reaction(c_handshake.completed) -> reset(authorizing) {=
+      _sysmlc_log.debug("exited ChargingStation.handshake")
+      authorizing.set()
+    =}
+  }
+  mode authorizing {
+    logical action after_authorizing_act
+    reaction(reset, startup) -> current_state, after_authorizing_act {=
+      _sysmlc_log.debug("entered ChargingStation.authorizing")
+      current_state.set("authorizing")
+      _after_ns = int((self.authTimeout) * 1e9)
+      after_authorizing_act.schedule(_after_ns)
+      self.authorizing_fired = False
+    =}
+    reaction(AuthResult) -> reset(rampUp), reset(authRetry) {=
+      if not self.authorizing_fired:
+          if AuthResult.value.code == 1:
+              _sysmlc_log.debug("exited ChargingStation.authorizing")
+              self.authRetries = 0
+              assert self.authRetries >= 0 and self.authRetries <= self.maxAuthRetries + 1, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":2,\"scope\":\"\",\"name\":\"retryBudget\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+              rampUp.set()
+              self.authorizing_fired = True
+          elif AuthResult.value.code != 1:
+              _sysmlc_log.debug("exited ChargingStation.authorizing")
+              authRetry.set()
+              self.authorizing_fired = True
+    =}
+    reaction(after_authorizing_act) -> reset(authRetry) {=
+      if not self.authorizing_fired:
+          _sysmlc_log.debug("exited ChargingStation.authorizing")
+          authRetry.set()
+          self.authorizing_fired = True
+    =}
+  }
+  mode authRetry {
+    reaction(reset, startup) -> current_state, reset(authorizing), reset(faulted) {=
+      _sysmlc_log.debug("entered ChargingStation.authRetry")
+      current_state.set("authRetry")
+      if self.authRetries < self.maxAuthRetries:
+          _sysmlc_log.debug("exited ChargingStation.authRetry")
+          self.authRetries = self.authRetries + 1
+          assert self.authRetries >= 0 and self.authRetries <= self.maxAuthRetries + 1, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":2,\"scope\":\"\",\"name\":\"retryBudget\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+          authorizing.set()
+      elif self.authRetries >= self.maxAuthRetries:
+          _sysmlc_log.debug("exited ChargingStation.authRetry")
+          self.authRetries = self.authRetries + 1
+          assert self.authRetries >= 0 and self.authRetries <= self.maxAuthRetries + 1, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":2,\"scope\":\"\",\"name\":\"retryBudget\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+          faulted.set()
+    =}
+  }
+  mode rampUp {
+    timer t_rampUp(1 sec)
+    reaction(reset, startup) -> current_state, reset(bulk) {=
+      _sysmlc_log.debug("entered ChargingStation.rampUp")
+      current_state.set("rampUp")
+      self._t_rampUp_due = lf.time.logical_elapsed() + 1000000000
+      self.rampUp_fired = False
+      if self.sessionEnergy >= self.targetEnergy * 0.2:
+          _sysmlc_log.debug("exited ChargingStation.rampUp")
+          bulk.set()
+          self.rampUp_fired = True
+    =}
+    reaction(t_rampUp) -> reset(rampUp) {=
+      if not self.rampUp_fired:
+          if lf.time.logical_elapsed() == self._t_rampUp_due:
+              self._t_rampUp_due = None
+              _sysmlc_log.debug("exited ChargingStation.rampUp")
+              self.sessionEnergy = min(self.sessionEnergy + self.rampRate, self.targetEnergy)
+              assert self.sessionEnergy >= 0.0 and self.sessionEnergy <= self.targetEnergy and self.totalEnergy >= 0.0, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":0,\"scope\":\"\",\"name\":\"energyAccounting\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+              self.temperature = self.temperature + 3.0
+              assert self.temperature >= 0.0 and self.temperature <= self.tempLimit + 10.0, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":1,\"scope\":\"\",\"name\":\"thermalEnvelope\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+              rampUp.set()
+              self.rampUp_fired = True
+    =}
+    reaction(StopRequest) -> reset(finishing) {=
+      if not self.rampUp_fired:
+          _sysmlc_log.debug("exited ChargingStation.rampUp")
+          finishing.set()
+          self.rampUp_fired = True
+    =}
+  }
+  mode bulk {
+    timer t_bulk(1 sec)
+    reaction(reset, startup) -> current_state, reset(cooling), reset(topOff) {=
+      _sysmlc_log.debug("entered ChargingStation.bulk")
+      current_state.set("bulk")
+      self._t_bulk_due = lf.time.logical_elapsed() + 1000000000
+      self.bulk_fired = False
+      if self.temperature >= self.tempLimit:
+          _sysmlc_log.debug("exited ChargingStation.bulk")
+          cooling.set()
+          self.bulk_fired = True
+      elif self.sessionEnergy >= self.targetEnergy * 0.9:
+          _sysmlc_log.debug("exited ChargingStation.bulk")
+          topOff.set()
+          self.bulk_fired = True
+    =}
+    reaction(t_bulk) -> reset(bulk) {=
+      if not self.bulk_fired:
+          if lf.time.logical_elapsed() == self._t_bulk_due:
+              self._t_bulk_due = None
+              _sysmlc_log.debug("exited ChargingStation.bulk")
+              self.sessionEnergy = min(self.sessionEnergy + self.bulkRate, self.targetEnergy)
+              assert self.sessionEnergy >= 0.0 and self.sessionEnergy <= self.targetEnergy and self.totalEnergy >= 0.0, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":0,\"scope\":\"\",\"name\":\"energyAccounting\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+              self.temperature = self.temperature + 5.0
+              assert self.temperature >= 0.0 and self.temperature <= self.tempLimit + 10.0, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":1,\"scope\":\"\",\"name\":\"thermalEnvelope\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+              bulk.set()
+              self.bulk_fired = True
+    =}
+    reaction(StopRequest) -> reset(finishing) {=
+      if not self.bulk_fired:
+          _sysmlc_log.debug("exited ChargingStation.bulk")
+          finishing.set()
+          self.bulk_fired = True
+    =}
+  }
+  mode cooling {
+    timer t_cooling(1 sec)
+    reaction(reset, startup) -> current_state, reset(bulk) {=
+      _sysmlc_log.debug("entered ChargingStation.cooling")
+      current_state.set("cooling")
+      self._t_cooling_due = lf.time.logical_elapsed() + 1000000000
+      self.cooling_fired = False
+      if self.temperature <= self.coolThreshold:
+          _sysmlc_log.debug("exited ChargingStation.cooling")
+          bulk.set()
+          self.cooling_fired = True
+    =}
+    reaction(t_cooling) -> reset(cooling) {=
+      if not self.cooling_fired:
+          if lf.time.logical_elapsed() == self._t_cooling_due:
+              self._t_cooling_due = None
+              _sysmlc_log.debug("exited ChargingStation.cooling")
+              self.temperature = max(self.temperature - 8.0, 25.0)
+              assert self.temperature >= 0.0 and self.temperature <= self.tempLimit + 10.0, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":1,\"scope\":\"\",\"name\":\"thermalEnvelope\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+              cooling.set()
+              self.cooling_fired = True
+    =}
+    reaction(StopRequest) -> reset(finishing) {=
+      if not self.cooling_fired:
+          _sysmlc_log.debug("exited ChargingStation.cooling")
+          finishing.set()
+          self.cooling_fired = True
+    =}
+  }
+  mode topOff {
+    timer t_topOff(1 sec)
+    reaction(reset, startup) -> current_state, reset(finishing) {=
+      _sysmlc_log.debug("entered ChargingStation.topOff")
+      current_state.set("topOff")
+      self._t_topOff_due = lf.time.logical_elapsed() + 1000000000
+      self.topOff_fired = False
+      if self.sessionEnergy >= self.targetEnergy:
+          _sysmlc_log.debug("exited ChargingStation.topOff")
+          finishing.set()
+          self.topOff_fired = True
+    =}
+    reaction(t_topOff) -> reset(topOff) {=
+      if not self.topOff_fired:
+          if lf.time.logical_elapsed() == self._t_topOff_due:
+              self._t_topOff_due = None
+              _sysmlc_log.debug("exited ChargingStation.topOff")
+              self.sessionEnergy = min(self.sessionEnergy + self.topOffRate, self.targetEnergy)
+              assert self.sessionEnergy >= 0.0 and self.sessionEnergy <= self.targetEnergy and self.totalEnergy >= 0.0, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":0,\"scope\":\"\",\"name\":\"energyAccounting\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+              self.temperature = max(self.temperature - 1.0, 25.0)
+              assert self.temperature >= 0.0 and self.temperature <= self.tempLimit + 10.0, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":1,\"scope\":\"\",\"name\":\"thermalEnvelope\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+              topOff.set()
+              self.topOff_fired = True
+    =}
+    reaction(StopRequest) -> reset(finishing) {=
+      if not self.topOff_fired:
+          _sysmlc_log.debug("exited ChargingStation.topOff")
+          finishing.set()
+          self.topOff_fired = True
+    =}
+  }
+  mode finishing {
+    timer t_finishing(500 msec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered ChargingStation.finishing")
+      current_state.set("finishing")
+    =}
+    reaction(t_finishing) -> reset(idle), SessionReport {=
+      _sysmlc_log.debug("exited ChargingStation.finishing")
+      self.totalEnergy = self.totalEnergy + self.sessionEnergy
+      assert self.sessionEnergy >= 0.0 and self.sessionEnergy <= self.targetEnergy and self.totalEnergy >= 0.0, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":0,\"scope\":\"\",\"name\":\"energyAccounting\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+      self.sessions = self.sessions + 1
+      if SessionReport.is_present:
+          raise RuntimeError("multiple modeled events on LF port SessionReport at the same tag; event coalescing is not supported")
+      SessionReport.set(_sysmlc_types.SessionReport(energy=self.sessionEnergy, sessions=self.sessions))
+      self.sessionEnergy = 0.0
+      assert self.sessionEnergy >= 0.0 and self.sessionEnergy <= self.targetEnergy and self.totalEnergy >= 0.0, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":0,\"scope\":\"\",\"name\":\"energyAccounting\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+      idle.set()
+    =}
+  }
+  mode faulted {
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered ChargingStation.faulted")
+      current_state.set("faulted")
+    =}
+    reaction(Reset) -> reset(idle) {=
+      _sysmlc_log.debug("exited ChargingStation.faulted")
+      self.authRetries = 0
+      assert self.authRetries >= 0 and self.authRetries <= self.maxAuthRetries + 1, "SysML constraint violated: {\"reactor\":\"ChargingStation\",\"check_id\":2,\"scope\":\"\",\"name\":\"retryBudget\",\"behavior\":\"ChargingStation::ChargingStationBehavior\"}"
+      idle.set()
+    =}
+  }
+}
+
+reactor ChargingStationTester {
+  input SessionReport
+  output current_state
+  output PlugIn
+  output AuthResult
+  state verdict = {= 0 =}
+  state sessionWait_fired = {= False =}
+  reaction(startup) {=
+    assert self.verdict == 0, "SysML constraint violated: {\"reactor\":\"ChargingStationTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"ChargingStation::ChargingStationTest\"}"
+  =}
+  initial mode plugWait {
+    timer t_plugWait(200 msec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered ChargingStationTester.plugWait")
+      current_state.set("plugWait")
+    =}
+    reaction(t_plugWait) -> reset(authDenyWait), PlugIn {=
+      _sysmlc_log.debug("exited ChargingStationTester.plugWait")
+      if PlugIn.is_present:
+          raise RuntimeError("multiple modeled events on LF port PlugIn at the same tag; event coalescing is not supported")
+      PlugIn.set(True)
+      authDenyWait.set()
+    =}
+  }
+  mode authDenyWait {
+    timer t_authDenyWait(1 sec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered ChargingStationTester.authDenyWait")
+      current_state.set("authDenyWait")
+    =}
+    reaction(t_authDenyWait) -> reset(authGrantWait), AuthResult {=
+      _sysmlc_log.debug("exited ChargingStationTester.authDenyWait")
+      if AuthResult.is_present:
+          raise RuntimeError("multiple modeled events on LF port AuthResult at the same tag; event coalescing is not supported")
+      AuthResult.set(_sysmlc_types.AuthResult(code=7))
+      authGrantWait.set()
+    =}
+  }
+  mode authGrantWait {
+    timer t_authGrantWait(400 msec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered ChargingStationTester.authGrantWait")
+      current_state.set("authGrantWait")
+    =}
+    reaction(t_authGrantWait) -> reset(sessionWait), AuthResult {=
+      _sysmlc_log.debug("exited ChargingStationTester.authGrantWait")
+      if AuthResult.is_present:
+          raise RuntimeError("multiple modeled events on LF port AuthResult at the same tag; event coalescing is not supported")
+      AuthResult.set(_sysmlc_types.AuthResult(code=1))
+      sessionWait.set()
+    =}
+  }
+  mode sessionWait {
+    timer t_sessionWait(30 sec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered ChargingStationTester.sessionWait")
+      current_state.set("sessionWait")
+      self.sessionWait_fired = False
+    =}
+    reaction(SessionReport) -> reset(done) {=
+      if not self.sessionWait_fired:
+          _sysmlc_log.debug("exited ChargingStationTester.sessionWait")
+          done.set()
+          self.sessionWait_fired = True
+    =}
+    reaction(t_sessionWait) -> reset(fail) {=
+      if not self.sessionWait_fired:
+          _sysmlc_log.debug("exited ChargingStationTester.sessionWait")
+          fail.set()
+          self.sessionWait_fired = True
+    =}
+  }
+  mode fail {
+    reaction(reset, startup) -> current_state, reset(done) {=
+      _sysmlc_log.debug("entered ChargingStationTester.fail")
+      current_state.set("fail")
+      self.verdict = 1
+      assert self.verdict == 0, "SysML constraint violated: {\"reactor\":\"ChargingStationTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"ChargingStation::ChargingStationTest\"}"
+      _sysmlc_log.debug("exited ChargingStationTester.fail")
+      done.set()
+    =}
+  }
+  mode done {
+    reaction(reset, startup) -> current_state {=
+      current_state.set("done")
+      request_stop()
+    =}
+  }
+}
+
+main reactor {
+  plant = new ChargingStation()
+  tb = new ChargingStationTester()
+  plant.SessionReport -> tb.SessionReport
+  tb.AuthResult -> plant.AuthResult
+  tb.PlugIn -> plant.PlugIn
+}

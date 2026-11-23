@@ -1,0 +1,21 @@
+{
+  "name": "Rosetta playground: SysML v2 to Lingua Franca",
+  "build": { "dockerfile": "Dockerfile" },
+  "postCreateCommand": "uv sync",
+  "secrets": {
+    "SYSIDE_LICENSE_KEY": {
+      "description": "Rosetta needs it to read the SysML models. Free academic licence: https://sensmetry.com/plans/"
+    }
+  },
+  "customizations": {
+    "codespaces": { "openFiles": ["README.md"] },
+    "vscode": {
+      "extensions": [
+        "lf-lang.vscode-lingua-franca",
+        "sensmetry.syside-modeler",
+        "ms-python.python",
+        "ms-vscode.cpptools"
+      ]
+    }
+  }
+}

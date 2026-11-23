@@ -1,0 +1,154 @@
+target Python {
+  fast: true,
+  files: ["trafficLightSystem_types.py"],
+}
+
+preamble {=
+  import logging
+  import trafficLightSystem_types as _sysmlc_types
+  class _SysmlcTrace(logging.Formatter):
+      def format(self, record):
+          return f"[{lf.time.logical_elapsed() / 1e9:5.2f} s] {record.getMessage()}"
+  _sysmlc_log = logging.getLogger("sysmlc")
+  if not _sysmlc_log.handlers:
+      _sysmlc_log.addHandler(logging.StreamHandler())
+      _sysmlc_log.handlers[0].setFormatter(_SysmlcTrace())
+      _sysmlc_log.propagate = False
+  if _sysmlc_log.level == logging.NOTSET:
+      _sysmlc_log.setLevel(logging.DEBUG)
+=}
+
+reactor TrafficLight {
+  input PedestrianRequest
+  output current_state
+  output WalkOn
+  state color = {= _sysmlc_types.LightColor.red =}
+  state requested = {= False =}
+  state showGreen_fired = {= False =}
+  initial mode showRed {
+    timer t_showRed(4 sec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered TrafficLight.showRed")
+      current_state.set("showRed")
+      self.color = _sysmlc_types.LightColor.red
+      self.requested = False
+    =}
+    reaction(t_showRed) -> reset(showGreen) {=
+      _sysmlc_log.debug("exited TrafficLight.showRed")
+      showGreen.set()
+    =}
+  }
+  mode showGreen {
+    timer t_showGreen(6 sec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered TrafficLight.showGreen")
+      current_state.set("showGreen")
+      self.color = _sysmlc_types.LightColor.green
+      self.showGreen_fired = False
+    =}
+    reaction(PedestrianRequest) -> reset(walkRequest) {=
+      if not self.showGreen_fired:
+          _sysmlc_log.debug("exited TrafficLight.showGreen")
+          self.requested = True
+          walkRequest.set()
+          self.showGreen_fired = True
+    =}
+    reaction(t_showGreen) -> reset(showYellow) {=
+      if not self.showGreen_fired:
+          _sysmlc_log.debug("exited TrafficLight.showGreen")
+          showYellow.set()
+          self.showGreen_fired = True
+    =}
+  }
+  mode walkRequest {
+    reaction(reset, startup) -> current_state, reset(showYellow), WalkOn {=
+      _sysmlc_log.debug("entered TrafficLight.walkRequest")
+      current_state.set("walkRequest")
+      _sysmlc_log.debug("exited TrafficLight.walkRequest")
+      if WalkOn.is_present:
+          raise RuntimeError("multiple modeled events on LF port WalkOn at the same tag; event coalescing is not supported")
+      WalkOn.set(True)
+      showYellow.set()
+    =}
+  }
+  mode showYellow {
+    timer t_showYellow(2 sec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered TrafficLight.showYellow")
+      current_state.set("showYellow")
+      self.color = _sysmlc_types.LightColor.yellow
+    =}
+    reaction(t_showYellow) -> reset(showRed) {=
+      _sysmlc_log.debug("exited TrafficLight.showYellow")
+      showRed.set()
+    =}
+  }
+}
+
+reactor TrafficLightTester {
+  input WalkOn
+  output current_state
+  output PedestrianRequest
+  state verdict = {= 0 =}
+  state walkWait_fired = {= False =}
+  reaction(startup) {=
+    assert self.verdict == 0, "SysML constraint violated: {\"reactor\":\"TrafficLightTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"TrafficLight::TrafficLightTest\"}"
+  =}
+  initial mode waitGreen {
+    timer t_waitGreen(5 sec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered TrafficLightTester.waitGreen")
+      current_state.set("waitGreen")
+    =}
+    reaction(t_waitGreen) -> reset(walkWait) {=
+      _sysmlc_log.debug("exited TrafficLightTester.waitGreen")
+      walkWait.set()
+    =}
+  }
+  mode walkWait {
+    timer t_walkWait(15 sec)
+    reaction(reset, startup) -> current_state, PedestrianRequest {=
+      _sysmlc_log.debug("entered TrafficLightTester.walkWait")
+      current_state.set("walkWait")
+      if PedestrianRequest.is_present:
+          raise RuntimeError("multiple modeled events on LF port PedestrianRequest at the same tag; event coalescing is not supported")
+      PedestrianRequest.set(True)
+      self.walkWait_fired = False
+    =}
+    reaction(WalkOn) -> reset(done) {=
+      if not self.walkWait_fired:
+          _sysmlc_log.debug("exited TrafficLightTester.walkWait")
+          done.set()
+          self.walkWait_fired = True
+    =}
+    reaction(t_walkWait) -> reset(fail) {=
+      if not self.walkWait_fired:
+          _sysmlc_log.debug("exited TrafficLightTester.walkWait")
+          fail.set()
+          self.walkWait_fired = True
+    =}
+  }
+  mode fail {
+    reaction(reset, startup) -> current_state, reset(done) {=
+      _sysmlc_log.debug("entered TrafficLightTester.fail")
+      current_state.set("fail")
+      self.verdict = 1
+      assert self.verdict == 0, "SysML constraint violated: {\"reactor\":\"TrafficLightTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"TrafficLight::TrafficLightTest\"}"
+      _sysmlc_log.debug("exited TrafficLightTester.fail")
+      done.set()
+    =}
+  }
+  mode done {
+    reaction(reset, startup) -> current_state {=
+      current_state.set("done")
+      request_stop()
+    =}
+  }
+}
+
+main reactor {
+  plant = new TrafficLight()
+  tb = new TrafficLightTester()
+  plant.WalkOn -> tb.WalkOn
+  tb.PedestrianRequest -> plant.PedestrianRequest
+}

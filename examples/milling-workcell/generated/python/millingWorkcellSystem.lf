@@ -1,0 +1,909 @@
+target Python {
+  fast: true,
+  files: ["millingWorkcellSystem_types.py"],
+}
+
+preamble {=
+  import logging
+  import millingWorkcellSystem_types as _sysmlc_types
+  class _SysmlcTrace(logging.Formatter):
+      def format(self, record):
+          return f"[{lf.time.logical_elapsed() / 1e9:5.2f} s] {record.getMessage()}"
+  _sysmlc_log = logging.getLogger("sysmlc")
+  if not _sysmlc_log.handlers:
+      _sysmlc_log.addHandler(logging.StreamHandler())
+      _sysmlc_log.handlers[0].setFormatter(_SysmlcTrace())
+      _sysmlc_log.propagate = False
+  if _sysmlc_log.level == logging.NOTSET:
+      _sysmlc_log.setLevel(logging.DEBUG)
+=}
+
+reactor MillingWorkcell_homing {
+  input _entry_order
+  output completed
+  output current_state
+  initial mode axisX {
+    timer t_axisX(300 msec)
+    reaction(reset, startup) _entry_order -> current_state {=
+      _sysmlc_log.debug("entered MillingWorkcell.axisX")
+      current_state.set("axisX")
+    =}
+    reaction(t_axisX) -> reset(axisY) {=
+      _sysmlc_log.debug("exited MillingWorkcell.axisX")
+      axisY.set()
+    =}
+  }
+  mode axisY {
+    timer t_axisY(300 msec)
+    reaction(reset, startup) _entry_order -> current_state {=
+      _sysmlc_log.debug("entered MillingWorkcell.axisY")
+      current_state.set("axisY")
+    =}
+    reaction(t_axisY) -> reset(axisZ) {=
+      _sysmlc_log.debug("exited MillingWorkcell.axisY")
+      axisZ.set()
+    =}
+  }
+  mode axisZ {
+    timer t_axisZ(300 msec)
+    reaction(reset, startup) _entry_order -> current_state {=
+      _sysmlc_log.debug("entered MillingWorkcell.axisZ")
+      current_state.set("axisZ")
+    =}
+    reaction(t_axisZ) -> reset(done) {=
+      _sysmlc_log.debug("exited MillingWorkcell.axisZ")
+      done.set()
+    =}
+  }
+  mode done {
+    reaction(reset, startup) _entry_order -> current_state, completed {=
+      current_state.set("done")
+      completed.set(True)
+    =}
+  }
+}
+
+reactor MillingWorkcell_producing_machining_spindle {
+  input _entry_order
+  input _exit
+  output completed
+  output current_state
+  output _busy
+  output _settled
+  output _exited
+  reset state _t_spinUp_due = {= None =}
+  reset state _t_cutting_due = {= None =}
+  reset state _active = {= None =}
+  reset state _exit_requested = {= False =}
+  initial mode spinUp {
+    timer t_spinUp(200 msec)
+    reaction(reset, startup) _entry_order -> current_state, _busy, _settled {=
+      _sysmlc_log.debug("entered MillingWorkcell.spinUp")
+      current_state.set("spinUp")
+      self._active = "spinUp"
+      self._exit_requested = False
+      self._t_spinUp_due = lf.time.logical_elapsed() + 200000000
+      _settled.set(True)
+    =}
+    reaction(t_spinUp) -> reset(cutting), _exited, _busy {=
+      if lf.time.logical_elapsed() == self._t_spinUp_due:
+          self._t_spinUp_due = None
+          _sysmlc_log.debug("exited MillingWorkcell.spinUp")
+          cutting.set()
+          self._active = None
+          if self._exit_requested:
+              _exited.set(True)
+              self._exit_requested = False
+          _busy.set(max(_busy.value, (lf.time.logical_elapsed(), lf.tag().microstep)) if _busy.is_present else (lf.time.logical_elapsed(), lf.tag().microstep))
+    =}
+  }
+  mode cutting {
+    timer t_cutting(1 sec)
+    reaction(reset, startup) _entry_order -> current_state, _busy, _settled {=
+      _sysmlc_log.debug("entered MillingWorkcell.cutting")
+      current_state.set("cutting")
+      self._active = "cutting"
+      self._exit_requested = False
+      self._t_cutting_due = lf.time.logical_elapsed() + 1000000000
+      _settled.set(True)
+    =}
+    reaction(t_cutting) -> reset(done), _exited, _busy {=
+      if lf.time.logical_elapsed() == self._t_cutting_due:
+          self._t_cutting_due = None
+          _sysmlc_log.debug("exited MillingWorkcell.cutting")
+          done.set()
+          self._active = None
+          if self._exit_requested:
+              _exited.set(True)
+              self._exit_requested = False
+          _busy.set(max(_busy.value, (lf.time.logical_elapsed(), lf.tag().microstep)) if _busy.is_present else (lf.time.logical_elapsed(), lf.tag().microstep))
+    =}
+  }
+  mode done {
+    reaction(reset, startup) _entry_order -> current_state, completed, _busy, _settled {=
+      current_state.set("done")
+      completed.set(True)
+      self._active = None
+      _settled.set(True)
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self._exit_requested = True
+    if self._active == "spinUp":
+        _sysmlc_log.debug("exited MillingWorkcell.spinUp")
+        self._active = None
+        if self._exit_requested:
+            _exited.set(True)
+            self._exit_requested = False
+    elif self._active == "cutting":
+        _sysmlc_log.debug("exited MillingWorkcell.cutting")
+        self._active = None
+        if self._exit_requested:
+            _exited.set(True)
+            self._exit_requested = False
+    elif self._active is None:
+        _exited.set(True)
+        self._exit_requested = False
+  =}
+}
+
+reactor MillingWorkcell_producing_machining_coolant {
+  input _entry_order
+  input _exit
+  output completed
+  output current_state
+  output _busy
+  output _settled
+  output _exited
+  reset state _t_priming_due = {= None =}
+  reset state _t_flowing_due = {= None =}
+  reset state _active = {= None =}
+  reset state _exit_requested = {= False =}
+  initial mode priming {
+    timer t_priming(100 msec)
+    reaction(reset, startup) _entry_order -> current_state, _busy, _settled {=
+      _sysmlc_log.debug("entered MillingWorkcell.priming")
+      current_state.set("priming")
+      self._active = "priming"
+      self._exit_requested = False
+      self._t_priming_due = lf.time.logical_elapsed() + 100000000
+      _settled.set(True)
+    =}
+    reaction(t_priming) -> reset(flowing), _exited, _busy {=
+      if lf.time.logical_elapsed() == self._t_priming_due:
+          self._t_priming_due = None
+          _sysmlc_log.debug("exited MillingWorkcell.priming")
+          flowing.set()
+          self._active = None
+          if self._exit_requested:
+              _exited.set(True)
+              self._exit_requested = False
+          _busy.set(max(_busy.value, (lf.time.logical_elapsed(), lf.tag().microstep)) if _busy.is_present else (lf.time.logical_elapsed(), lf.tag().microstep))
+    =}
+  }
+  mode flowing {
+    timer t_flowing(1 sec)
+    reaction(reset, startup) _entry_order -> current_state, _busy, _settled {=
+      _sysmlc_log.debug("entered MillingWorkcell.flowing")
+      current_state.set("flowing")
+      self._active = "flowing"
+      self._exit_requested = False
+      self._t_flowing_due = lf.time.logical_elapsed() + 1000000000
+      _settled.set(True)
+    =}
+    reaction(t_flowing) -> reset(done), _exited, _busy {=
+      if lf.time.logical_elapsed() == self._t_flowing_due:
+          self._t_flowing_due = None
+          _sysmlc_log.debug("exited MillingWorkcell.flowing")
+          done.set()
+          self._active = None
+          if self._exit_requested:
+              _exited.set(True)
+              self._exit_requested = False
+          _busy.set(max(_busy.value, (lf.time.logical_elapsed(), lf.tag().microstep)) if _busy.is_present else (lf.time.logical_elapsed(), lf.tag().microstep))
+    =}
+  }
+  mode done {
+    reaction(reset, startup) _entry_order -> current_state, completed, _busy, _settled {=
+      current_state.set("done")
+      completed.set(True)
+      self._active = None
+      _settled.set(True)
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self._exit_requested = True
+    if self._active == "priming":
+        _sysmlc_log.debug("exited MillingWorkcell.priming")
+        self._active = None
+        if self._exit_requested:
+            _exited.set(True)
+            self._exit_requested = False
+    elif self._active == "flowing":
+        _sysmlc_log.debug("exited MillingWorkcell.flowing")
+        self._active = None
+        if self._exit_requested:
+            _exited.set(True)
+            self._exit_requested = False
+    elif self._active is None:
+        _exited.set(True)
+        self._exit_requested = False
+  =}
+}
+
+reactor MillingWorkcell_producing_machining_monitor {
+  input VibrationSpike
+  input _entry_order
+  input _exit
+  output completed
+  output current_state
+  output exit_0
+  output exit_0_done
+  output _busy
+  output _settled
+  output _exited
+  reset state watching_fired = {= False =}
+  reset state _t_watching_due = {= None =}
+  reset state _active = {= None =}
+  reset state _exit_requested = {= False =}
+  initial mode watching {
+    timer t_watching(1300 msec)
+    reaction(reset, startup) _entry_order -> current_state, _busy, _settled {=
+      _sysmlc_log.debug("entered MillingWorkcell.watching")
+      current_state.set("watching")
+      self._active = "watching"
+      self._exit_requested = False
+      self._t_watching_due = lf.time.logical_elapsed() + 1300000000
+      self.watching_fired = False
+      _settled.set(True)
+    =}
+    reaction(VibrationSpike) -> reset(tripped), _exited, _busy {=
+      if not self.watching_fired:
+          if VibrationSpike.value.level >= 4:
+              _sysmlc_log.debug("exited MillingWorkcell.watching")
+              tripped.set()
+              self._active = None
+              if self._exit_requested:
+                  _exited.set(True)
+                  self._exit_requested = False
+              self.watching_fired = True
+              _busy.set(max(_busy.value, (lf.time.logical_elapsed(), lf.tag().microstep)) if _busy.is_present else (lf.time.logical_elapsed(), lf.tag().microstep))
+    =}
+    reaction(t_watching) -> reset(done), _exited, _busy {=
+      if not self.watching_fired:
+          if lf.time.logical_elapsed() == self._t_watching_due:
+              self._t_watching_due = None
+              _sysmlc_log.debug("exited MillingWorkcell.watching")
+              done.set()
+              self._active = None
+              if self._exit_requested:
+                  _exited.set(True)
+                  self._exit_requested = False
+              self.watching_fired = True
+              _busy.set(max(_busy.value, (lf.time.logical_elapsed(), lf.tag().microstep)) if _busy.is_present else (lf.time.logical_elapsed(), lf.tag().microstep))
+    =}
+  }
+  mode tripped {
+    reaction(reset, startup) _entry_order -> current_state, exit_0, exit_0_done, _exited, _busy, _settled {=
+      _sysmlc_log.debug("entered MillingWorkcell.tripped")
+      current_state.set("tripped")
+      self._active = "tripped"
+      self._exit_requested = False
+      _sysmlc_log.debug("exited MillingWorkcell.tripped")
+      exit_0.set(True)
+      exit_0_done.set(True)
+      self._active = None
+      if self._exit_requested:
+          _exited.set(True)
+          self._exit_requested = False
+      _busy.set(max(_busy.value, ()) if _busy.is_present else ())
+    =}
+  }
+  mode done {
+    reaction(reset, startup) _entry_order -> current_state, completed, _busy, _settled {=
+      current_state.set("done")
+      completed.set(True)
+      self._active = None
+      _settled.set(True)
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self._exit_requested = True
+    if self._active == "watching":
+        _sysmlc_log.debug("exited MillingWorkcell.watching")
+        self._active = None
+        if self._exit_requested:
+            _exited.set(True)
+            self._exit_requested = False
+    elif self._active == "tripped":
+        _sysmlc_log.debug("exited MillingWorkcell.tripped")
+        self._active = None
+        if self._exit_requested:
+            _exited.set(True)
+            self._exit_requested = False
+    elif self._active is None:
+        _exited.set(True)
+        self._exit_requested = False
+  =}
+}
+
+reactor MillingWorkcell_producing {
+  input VibrationSpike
+  input _entry_order
+  input _exit
+  output completed
+  output current_state
+  output exit_0
+  output exit_0_done
+  output _busy
+  output _settled
+  output _exited
+  reset state _t_loadPart_due = {= None =}
+  reset state machining_spindle_done = {= False =}
+  reset state machining_coolant_done = {= False =}
+  reset state machining_monitor_done = {= False =}
+  reset state _machining_busy = {= None =}
+  reset state _machining_pending = {= None =}
+  reset state _machining_sel = {= None =}
+  reset state _t_unloadPart_due = {= None =}
+  reset state _active = {= None =}
+  reset state _exit_requested = {= False =}
+  initial mode loadPart {
+    timer t_loadPart(500 msec)
+    reaction(reset, startup) _entry_order -> current_state, _busy, _settled {=
+      _sysmlc_log.debug("entered MillingWorkcell.loadPart")
+      current_state.set("loadPart")
+      self._active = "loadPart"
+      self._exit_requested = False
+      self._t_loadPart_due = lf.time.logical_elapsed() + 500000000
+      _settled.set(True)
+    =}
+    reaction(t_loadPart) -> reset(machining), _exited, _busy {=
+      if lf.time.logical_elapsed() == self._t_loadPart_due:
+          self._t_loadPart_due = None
+          _sysmlc_log.debug("exited MillingWorkcell.loadPart")
+          machining.set()
+          self._active = None
+          if self._exit_requested:
+              _exited.set(True)
+              self._exit_requested = False
+          _busy.set(max(_busy.value, (lf.time.logical_elapsed(), lf.tag().microstep)) if _busy.is_present else (lf.time.logical_elapsed(), lf.tag().microstep))
+    =}
+  }
+  mode machining {
+    c_spindle = new MillingWorkcell_producing_machining_spindle()
+    c_coolant = new MillingWorkcell_producing_machining_coolant()
+    c_monitor = new MillingWorkcell_producing_machining_monitor()
+    VibrationSpike -> c_monitor.VibrationSpike
+    reaction(reset, startup) _entry_order -> current_state, c_spindle._entry_order, c_coolant._entry_order, c_monitor._entry_order {=
+      _sysmlc_log.debug("entered MillingWorkcell.machining")
+      current_state.set("machining")
+      self._active = "machining"
+      self._exit_requested = False
+      self.machining_spindle_done = False
+      self.machining_coolant_done = False
+      self.machining_monitor_done = False
+      self._machining_sel = None
+      self._machining_busy = {"c_spindle", "c_coolant", "c_monitor"}
+      self._machining_pending = ()
+    =}
+    reaction(c_spindle.current_state) -> current_state {=
+      current_state.set("machining.spindle." + c_spindle.current_state.value)
+    =}
+    reaction(c_coolant.current_state) -> current_state {=
+      current_state.set("machining.coolant." + c_coolant.current_state.value)
+    =}
+    reaction(c_monitor.current_state) -> current_state {=
+      current_state.set("machining.monitor." + c_monitor.current_state.value)
+    =}
+    reaction(c_spindle.completed, c_coolant.completed, c_monitor.completed) -> reset(unloadPart), _exited, _busy {=
+      if c_spindle.completed.is_present:
+          self.machining_spindle_done = True
+      if c_coolant.completed.is_present:
+          self.machining_coolant_done = True
+      if c_monitor.completed.is_present:
+          self.machining_monitor_done = True
+      if self.machining_spindle_done and self.machining_coolant_done and self.machining_monitor_done:
+          _sysmlc_log.debug("exited MillingWorkcell.machining")
+          unloadPart.set()
+          self._active = None
+          if self._exit_requested:
+              _exited.set(True)
+              self._exit_requested = False
+          self._machining_pending = None
+          _busy.set(max(_busy.value, ()) if _busy.is_present else ())
+    =}
+    reaction(c_spindle._busy, c_coolant._busy, c_monitor._busy, c_spindle._settled, c_coolant._settled, c_monitor._settled) -> _busy, _settled {=
+      if c_spindle._busy.is_present:
+          self._machining_busy.add("c_spindle")
+      elif c_spindle._settled.is_present:
+          self._machining_busy.discard("c_spindle")
+      if c_coolant._busy.is_present:
+          self._machining_busy.add("c_coolant")
+      elif c_coolant._settled.is_present:
+          self._machining_busy.discard("c_coolant")
+      if c_monitor._busy.is_present:
+          self._machining_busy.add("c_monitor")
+      elif c_monitor._settled.is_present:
+          self._machining_busy.discard("c_monitor")
+      _newest = max((p.value for p in (c_spindle._busy, c_coolant._busy, c_monitor._busy, ) if p.is_present), default=())
+      if self._machining_busy:
+          _busy.set(max(_busy.value, _newest) if _busy.is_present else _newest)
+      elif self._machining_pending is not None:
+          _settled.set(True)
+    =}
+    reaction(c_monitor.exit_0) -> exit_0, c_spindle._exit {=
+      if self._machining_sel is not None:
+          raise RuntimeError("MillingWorkcell::MillingWorkcellBehavior: competing departures of parallel state producing.machining at one tag are not supported")
+      self._machining_sel = (-1, None)
+      exit_0.set(True)
+      self._machining_pending = None
+      c_spindle._exit.set(True)
+      self._active = ""
+    =}
+  }
+  mode unloadPart {
+    timer t_unloadPart(300 msec)
+    reaction(reset, startup) _entry_order -> current_state, _busy, _settled {=
+      _sysmlc_log.debug("entered MillingWorkcell.unloadPart")
+      current_state.set("unloadPart")
+      self._active = "unloadPart"
+      self._exit_requested = False
+      self._t_unloadPart_due = lf.time.logical_elapsed() + 300000000
+      _settled.set(True)
+    =}
+    reaction(t_unloadPart) -> reset(done), _exited, _busy {=
+      if lf.time.logical_elapsed() == self._t_unloadPart_due:
+          self._t_unloadPart_due = None
+          _sysmlc_log.debug("exited MillingWorkcell.unloadPart")
+          done.set()
+          self._active = None
+          if self._exit_requested:
+              _exited.set(True)
+              self._exit_requested = False
+          _busy.set(max(_busy.value, (lf.time.logical_elapsed(), lf.tag().microstep)) if _busy.is_present else (lf.time.logical_elapsed(), lf.tag().microstep))
+    =}
+  }
+  mode done {
+    reaction(reset, startup) _entry_order -> current_state, completed, _busy, _settled {=
+      current_state.set("done")
+      completed.set(True)
+      self._active = None
+      _settled.set(True)
+    =}
+  }
+  reaction(_exit) -> _exited, c_spindle._exit {=
+    self._exit_requested = True
+    if self._active == "loadPart":
+        _sysmlc_log.debug("exited MillingWorkcell.loadPart")
+        self._active = None
+        if self._exit_requested:
+            _exited.set(True)
+            self._exit_requested = False
+    elif self._active == "machining":
+        self._machining_sel = ()
+        self._active = ""
+        c_spindle._exit.set(True)
+    elif self._active == "unloadPart":
+        _sysmlc_log.debug("exited MillingWorkcell.unloadPart")
+        self._active = None
+        if self._exit_requested:
+            _exited.set(True)
+            self._exit_requested = False
+    elif self._active is None:
+        _exited.set(True)
+        self._exit_requested = False
+  =}
+  reaction(c_spindle._exited) -> c_coolant._exit {=
+    if self._machining_sel is not None:
+        if not self.machining_spindle_done:
+            pass
+        c_coolant._exit.set(True)
+  =}
+  reaction(c_coolant._exited) -> c_monitor._exit {=
+    if self._machining_sel is not None:
+        if not self.machining_coolant_done:
+            pass
+        c_monitor._exit.set(True)
+  =}
+  reaction(c_monitor._exited) -> exit_0_done, _exited {=
+    if self._machining_sel is not None:
+        if not self.machining_monitor_done:
+            pass
+        if self._machining_sel:
+            _key, _value = self._machining_sel
+            if _key == -1:
+                _sysmlc_log.debug("exited MillingWorkcell.machining")
+                exit_0_done.set(True)
+        else:
+            _sysmlc_log.debug("exited MillingWorkcell.machining")
+        self._machining_sel = None
+        self._active = None
+        if self._exit_requested:
+            _exited.set(True)
+            self._exit_requested = False
+  =}
+}
+
+reactor MillingWorkcell(batchSize = {= 4 =}, toolWearLimit = {= 100.0 =}, wearPerPiece = {= 7.5 =}, maxRetries = {= 3 =}) {
+  input PowerOn
+  input StartBatch
+  input Shutdown
+  input DoorOpened
+  input EStop
+  input DoorClosed
+  input ToolChanged
+  input Reset
+  input VibrationSpike
+  output current_state
+  output BatchReport
+  state retryDelay = {= 2.0 =}
+  state produced = {= 0 =}
+  state faults = {= 0 =}
+  state services = {= 0 =}
+  state toolWear = {= 0.0 =}
+  state status = {= _sysmlc_types.CellStatus.offline =}
+  state ready_fired = {= False =}
+  state producing_fired = {= False =}
+  state _producing_busy = {= None =}
+  state _producing_pending = {= None =}
+  state _producing_sel = {= None =}
+  state paused_fired = {= False =}
+  reaction(startup) {=
+    assert self.toolWear >= 0.0 and self.toolWear <= self.toolWearLimit, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":0,\"scope\":\"\",\"name\":\"wearWithinLimit\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+    assert self.produced >= 0 and self.faults >= 0 and self.services >= 0, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+    assert self.faults <= self.maxRetries, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":2,\"scope\":\"\",\"name\":\"retriesBounded\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+  =}
+  initial mode cold {
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered MillingWorkcell.cold")
+      current_state.set("cold")
+      self.status = _sysmlc_types.CellStatus.offline
+    =}
+    reaction(PowerOn) -> reset(homing) {=
+      _sysmlc_log.debug("exited MillingWorkcell.cold")
+      homing.set()
+    =}
+  }
+  mode homing {
+    c_homing = new MillingWorkcell_homing()
+    reaction(reset, startup) -> current_state, c_homing._entry_order {=
+      _sysmlc_log.debug("entered MillingWorkcell.homing")
+      current_state.set("homing")
+    =}
+    reaction(c_homing.current_state) -> current_state {=
+      current_state.set("homing." + c_homing.current_state.value)
+    =}
+    reaction(c_homing.completed) -> reset(ready) {=
+      _sysmlc_log.debug("exited MillingWorkcell.homing")
+      ready.set()
+    =}
+  }
+  mode ready {
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered MillingWorkcell.ready")
+      current_state.set("ready")
+      self.status = _sysmlc_types.CellStatus.standby
+      self.ready_fired = False
+    =}
+    reaction(StartBatch) -> reset(producing), reset(toolService) {=
+      if not self.ready_fired:
+          if self.toolWear < self.toolWearLimit * 0.8:
+              _sysmlc_log.debug("exited MillingWorkcell.ready")
+              self.status = _sysmlc_types.CellStatus.running
+              producing.set()
+              self.ready_fired = True
+          elif self.toolWear >= self.toolWearLimit * 0.8:
+              _sysmlc_log.debug("exited MillingWorkcell.ready")
+              toolService.set()
+              self.ready_fired = True
+    =}
+    reaction(Shutdown) -> reset(done) {=
+      if not self.ready_fired:
+          _sysmlc_log.debug("exited MillingWorkcell.ready")
+          done.set()
+          self.ready_fired = True
+    =}
+  }
+  mode producing {
+    c_producing = new MillingWorkcell_producing()
+    VibrationSpike -> c_producing.VibrationSpike
+    reaction(reset, startup) -> current_state, c_producing._entry_order {=
+      _sysmlc_log.debug("entered MillingWorkcell.producing")
+      current_state.set("producing")
+      self.producing_fired = False
+      self._producing_sel = None
+      self._producing_busy = {"c_producing"}
+      self._producing_pending = ()
+    =}
+    reaction(DoorOpened) c_producing._busy -> c_producing._exit, reset(paused) {=
+      if not self.producing_fired:
+          _tag = (lf.time.logical_elapsed(), lf.tag().microstep)
+          if self._producing_busy or c_producing._busy.is_present:
+              if self._producing_pending:
+                  raise RuntimeError("MillingWorkcell::MillingWorkcellBehavior: signal DoorOpened arrived at state producing while an earlier event is retained until its substates settle; overlapping retained events are not supported")
+              self._producing_pending = (4, None, _tag)
+          else:
+              self._producing_sel = (2, None)
+              c_producing._exit.set(True)
+              paused.set()
+              self.producing_fired = True
+              self._producing_pending = None
+    =}
+    reaction(EStop) c_producing._busy -> c_producing._exit, reset(emergencyStop) {=
+      if not self.producing_fired:
+          _tag = (lf.time.logical_elapsed(), lf.tag().microstep)
+          if self._producing_busy or c_producing._busy.is_present:
+              if self._producing_pending:
+                  raise RuntimeError("MillingWorkcell::MillingWorkcellBehavior: signal EStop arrived at state producing while an earlier event is retained until its substates settle; overlapping retained events are not supported")
+              self._producing_pending = (5, None, _tag)
+          else:
+              self._producing_sel = (3, None)
+              c_producing._exit.set(True)
+              emergencyStop.set()
+              self.producing_fired = True
+              self._producing_pending = None
+    =}
+    reaction(c_producing.current_state) -> current_state {=
+      current_state.set("producing." + c_producing.current_state.value)
+    =}
+    reaction(c_producing.completed) -> reset(producing), reset(announcing) {=
+      if self.produced + 1 < self.batchSize:
+          _sysmlc_log.debug("exited MillingWorkcell.producing")
+          self.produced = self.produced + 1
+          assert self.produced >= 0 and self.faults >= 0 and self.services >= 0, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+          self.toolWear = self.toolWear + self.wearPerPiece
+          assert self.toolWear >= 0.0 and self.toolWear <= self.toolWearLimit, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":0,\"scope\":\"\",\"name\":\"wearWithinLimit\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+          producing.set()
+          self._producing_pending = None
+      elif self.produced + 1 >= self.batchSize:
+          _sysmlc_log.debug("exited MillingWorkcell.producing")
+          self.produced = self.produced + 1
+          assert self.produced >= 0 and self.faults >= 0 and self.services >= 0, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+          self.toolWear = self.toolWear + self.wearPerPiece
+          assert self.toolWear >= 0.0 and self.toolWear <= self.toolWearLimit, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":0,\"scope\":\"\",\"name\":\"wearWithinLimit\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+          self.faults = 0
+          assert self.produced >= 0 and self.faults >= 0 and self.services >= 0, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+          assert self.faults <= self.maxRetries, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":2,\"scope\":\"\",\"name\":\"retriesBounded\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+          announcing.set()
+          self._producing_pending = None
+    =}
+    reaction(c_producing._busy, c_producing._settled) -> c_producing._exit, reset(paused), reset(emergencyStop) {=
+      if c_producing._busy.is_present:
+          self._producing_busy.add("c_producing")
+      elif c_producing._settled.is_present:
+          self._producing_busy.discard("c_producing")
+      _newest = max((p.value for p in (c_producing._busy, ) if p.is_present), default=())
+      if self._producing_pending and _newest > self._producing_pending[2]:
+          raise RuntimeError("MillingWorkcell::MillingWorkcellBehavior: a substate of producing accepted an event that arrived after an event retained for producing; reordering overlapping events is not supported")
+      if not self._producing_busy and self._producing_pending:
+          _key, _value, _tag = self._producing_pending
+          self._producing_pending = ()
+          if _key == 4:
+              self._producing_sel = (2, None)
+              c_producing._exit.set(True)
+              paused.set()
+              self.producing_fired = True
+              self._producing_pending = None
+          elif _key == 5:
+              self._producing_sel = (3, None)
+              c_producing._exit.set(True)
+              emergencyStop.set()
+              self.producing_fired = True
+              self._producing_pending = None
+    =}
+    reaction(c_producing.exit_0) c_producing._busy -> reset(faultRecovery) {=
+      _newest = max((p.value for p in (c_producing._busy, ) if p.is_present), default=())
+      if self._producing_pending and _newest > self._producing_pending[2]:
+          raise RuntimeError("MillingWorkcell::MillingWorkcellBehavior: a substate of producing accepted an event that arrived after an event retained for producing; reordering overlapping events is not supported")
+      faultRecovery.set()
+      self._producing_pending = None
+    =}
+  }
+  mode paused {
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered MillingWorkcell.paused")
+      current_state.set("paused")
+      self.paused_fired = False
+    =}
+    reaction(DoorClosed) -> reset(producing) {=
+      if not self.paused_fired:
+          _sysmlc_log.debug("exited MillingWorkcell.paused")
+          producing.set()
+          self.paused_fired = True
+    =}
+    reaction(EStop) -> reset(emergencyStop) {=
+      if not self.paused_fired:
+          _sysmlc_log.debug("exited MillingWorkcell.paused")
+          emergencyStop.set()
+          self.paused_fired = True
+    =}
+  }
+  mode faultRecovery {
+    logical action after_faultRecovery_act
+    reaction(reset, startup) -> current_state, after_faultRecovery_act {=
+      _sysmlc_log.debug("entered MillingWorkcell.faultRecovery")
+      current_state.set("faultRecovery")
+      self.status = _sysmlc_types.CellStatus.recovering
+      self.faults = self.faults + 1
+      assert self.produced >= 0 and self.faults >= 0 and self.services >= 0, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+      assert self.faults <= self.maxRetries, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":2,\"scope\":\"\",\"name\":\"retriesBounded\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+      _after_ns = int((self.retryDelay) * 1e9)
+      after_faultRecovery_act.schedule(_after_ns)
+    =}
+    reaction(after_faultRecovery_act) -> reset(triage) {=
+      _sysmlc_log.debug("exited MillingWorkcell.faultRecovery")
+      triage.set()
+    =}
+  }
+  mode triage {
+    reaction(reset, startup) -> current_state, reset(producing), reset(alarmed) {=
+      _sysmlc_log.debug("entered MillingWorkcell.triage")
+      current_state.set("triage")
+      if self.faults < self.maxRetries:
+          _sysmlc_log.debug("exited MillingWorkcell.triage")
+          producing.set()
+      elif self.faults >= self.maxRetries:
+          _sysmlc_log.debug("exited MillingWorkcell.triage")
+          alarmed.set()
+    =}
+  }
+  mode toolService {
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered MillingWorkcell.toolService")
+      current_state.set("toolService")
+    =}
+    reaction(ToolChanged) -> reset(ready) {=
+      _sysmlc_log.debug("exited MillingWorkcell.toolService")
+      self.toolWear = 0.0
+      assert self.toolWear >= 0.0 and self.toolWear <= self.toolWearLimit, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":0,\"scope\":\"\",\"name\":\"wearWithinLimit\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+      self.services = self.services + 1
+      assert self.produced >= 0 and self.faults >= 0 and self.services >= 0, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+      ready.set()
+    =}
+  }
+  mode announcing {
+    reaction(reset, startup) -> current_state, reset(ready), BatchReport {=
+      _sysmlc_log.debug("entered MillingWorkcell.announcing")
+      current_state.set("announcing")
+      _sysmlc_log.debug("exited MillingWorkcell.announcing")
+      if BatchReport.is_present:
+          raise RuntimeError("multiple modeled events on LF port BatchReport at the same tag; event coalescing is not supported")
+      BatchReport.set(_sysmlc_types.BatchReport(pieces=self.produced, wear=self.toolWear))
+      ready.set()
+    =}
+  }
+  mode emergencyStop {
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered MillingWorkcell.emergencyStop")
+      current_state.set("emergencyStop")
+      self.status = _sysmlc_types.CellStatus.failed
+    =}
+    reaction(Reset) -> reset(cold) {=
+      _sysmlc_log.debug("exited MillingWorkcell.emergencyStop")
+      self.faults = 0
+      assert self.produced >= 0 and self.faults >= 0 and self.services >= 0, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+      assert self.faults <= self.maxRetries, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":2,\"scope\":\"\",\"name\":\"retriesBounded\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+      cold.set()
+    =}
+  }
+  mode alarmed {
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered MillingWorkcell.alarmed")
+      current_state.set("alarmed")
+      self.status = _sysmlc_types.CellStatus.failed
+    =}
+    reaction(Reset) -> reset(cold) {=
+      _sysmlc_log.debug("exited MillingWorkcell.alarmed")
+      self.faults = 0
+      assert self.produced >= 0 and self.faults >= 0 and self.services >= 0, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+      assert self.faults <= self.maxRetries, "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":2,\"scope\":\"\",\"name\":\"retriesBounded\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}"
+      cold.set()
+    =}
+  }
+  mode done {
+    reaction(reset, startup) -> current_state {=
+      current_state.set("done")
+      request_stop()
+    =}
+  }
+  reaction(c_producing._exited) {=
+    if self._producing_sel is not None:
+        if self._producing_sel:
+            _key, _value = self._producing_sel
+            if _key == 2:
+                _sysmlc_log.debug("exited MillingWorkcell.producing")
+            elif _key == 3:
+                _sysmlc_log.debug("exited MillingWorkcell.producing")
+        else:
+            _sysmlc_log.debug("exited MillingWorkcell.producing")
+        self._producing_sel = None
+  =}
+  reaction(c_producing.exit_0_done) {=
+    _sysmlc_log.debug("exited MillingWorkcell.producing")
+  =}
+}
+
+reactor MillingWorkcellTester {
+  input BatchReport
+  output current_state
+  output PowerOn
+  output StartBatch
+  state verdict = {= 0 =}
+  state batchWait_fired = {= False =}
+  reaction(startup) {=
+    assert self.verdict == 0, "SysML constraint violated: {\"reactor\":\"MillingWorkcellTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"MillingWorkcell::MillingWorkcellTest\"}"
+  =}
+  initial mode powerWait {
+    timer t_powerWait(100 msec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered MillingWorkcellTester.powerWait")
+      current_state.set("powerWait")
+    =}
+    reaction(t_powerWait) -> reset(startWait), PowerOn {=
+      _sysmlc_log.debug("exited MillingWorkcellTester.powerWait")
+      if PowerOn.is_present:
+          raise RuntimeError("multiple modeled events on LF port PowerOn at the same tag; event coalescing is not supported")
+      PowerOn.set(True)
+      startWait.set()
+    =}
+  }
+  mode startWait {
+    timer t_startWait(1100 msec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered MillingWorkcellTester.startWait")
+      current_state.set("startWait")
+    =}
+    reaction(t_startWait) -> reset(batchWait), StartBatch {=
+      _sysmlc_log.debug("exited MillingWorkcellTester.startWait")
+      if StartBatch.is_present:
+          raise RuntimeError("multiple modeled events on LF port StartBatch at the same tag; event coalescing is not supported")
+      StartBatch.set(True)
+      batchWait.set()
+    =}
+  }
+  mode batchWait {
+    timer t_batchWait(20 sec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered MillingWorkcellTester.batchWait")
+      current_state.set("batchWait")
+      self.batchWait_fired = False
+    =}
+    reaction(BatchReport) -> reset(done) {=
+      if not self.batchWait_fired:
+          _sysmlc_log.debug("exited MillingWorkcellTester.batchWait")
+          done.set()
+          self.batchWait_fired = True
+    =}
+    reaction(t_batchWait) -> reset(fail) {=
+      if not self.batchWait_fired:
+          _sysmlc_log.debug("exited MillingWorkcellTester.batchWait")
+          fail.set()
+          self.batchWait_fired = True
+    =}
+  }
+  mode fail {
+    reaction(reset, startup) -> current_state, reset(done) {=
+      _sysmlc_log.debug("entered MillingWorkcellTester.fail")
+      current_state.set("fail")
+      self.verdict = 1
+      assert self.verdict == 0, "SysML constraint violated: {\"reactor\":\"MillingWorkcellTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"MillingWorkcell::MillingWorkcellTest\"}"
+      _sysmlc_log.debug("exited MillingWorkcellTester.fail")
+      done.set()
+    =}
+  }
+  mode done {
+    reaction(reset, startup) -> current_state {=
+      current_state.set("done")
+      request_stop()
+    =}
+  }
+}
+
+main reactor {
+  plant = new MillingWorkcell()
+  tb = new MillingWorkcellTester()
+  plant.BatchReport -> tb.BatchReport
+  tb.PowerOn -> plant.PowerOn
+  tb.StartBatch -> plant.StartBatch
+}

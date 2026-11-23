@@ -1,0 +1,164 @@
+target Python {
+  fast: true,
+  files: ["vendingMachineSystem_types.py"],
+}
+
+preamble {=
+  import logging
+  import vendingMachineSystem_types as _sysmlc_types
+  class _SysmlcTrace(logging.Formatter):
+      def format(self, record):
+          return f"[{lf.time.logical_elapsed() / 1e9:5.2f} s] {record.getMessage()}"
+  _sysmlc_log = logging.getLogger("sysmlc")
+  if not _sysmlc_log.handlers:
+      _sysmlc_log.addHandler(logging.StreamHandler())
+      _sysmlc_log.handlers[0].setFormatter(_SysmlcTrace())
+      _sysmlc_log.propagate = False
+  if _sysmlc_log.level == logging.NOTSET:
+      _sysmlc_log.setLevel(logging.DEBUG)
+=}
+
+reactor VendingMachine {
+  input Coin
+  input Selection
+  output current_state
+  output Dispensed
+  state credit = {= 0 =}
+  state price = {= 3 =}
+  state chosen = {= _sysmlc_types.Product.water =}
+  reaction(startup) {=
+    assert self.credit >= 0, "SysML constraint violated: {\"reactor\":\"VendingMachine\",\"check_id\":0,\"scope\":\"\",\"name\":\"creditNonNegative\",\"behavior\":\"VendingMachine::VendingMachineBehavior\"}"
+  =}
+  initial mode idle {
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered VendingMachine.idle")
+      current_state.set("idle")
+    =}
+    reaction(Coin) -> reset(idle), reset(paid) {=
+      if self.credit + Coin.value.value < self.price:
+          _sysmlc_log.debug("exited VendingMachine.idle")
+          self.credit = self.credit + Coin.value.value
+          assert self.credit >= 0, "SysML constraint violated: {\"reactor\":\"VendingMachine\",\"check_id\":0,\"scope\":\"\",\"name\":\"creditNonNegative\",\"behavior\":\"VendingMachine::VendingMachineBehavior\"}"
+          idle.set()
+      elif self.credit + Coin.value.value >= self.price:
+          _sysmlc_log.debug("exited VendingMachine.idle")
+          self.credit = self.credit + Coin.value.value
+          assert self.credit >= 0, "SysML constraint violated: {\"reactor\":\"VendingMachine\",\"check_id\":0,\"scope\":\"\",\"name\":\"creditNonNegative\",\"behavior\":\"VendingMachine::VendingMachineBehavior\"}"
+          paid.set()
+    =}
+  }
+  mode paid {
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered VendingMachine.paid")
+      current_state.set("paid")
+    =}
+    reaction(Selection) -> reset(idle), Dispensed {=
+      _sysmlc_log.debug("exited VendingMachine.paid")
+      self.chosen = Selection.value.product
+      self.credit = self.credit - self.price
+      assert self.credit >= 0, "SysML constraint violated: {\"reactor\":\"VendingMachine\",\"check_id\":0,\"scope\":\"\",\"name\":\"creditNonNegative\",\"behavior\":\"VendingMachine::VendingMachineBehavior\"}"
+      if Dispensed.is_present:
+          raise RuntimeError("multiple modeled events on LF port Dispensed at the same tag; event coalescing is not supported")
+      Dispensed.set(_sysmlc_types.Dispensed(product=self.chosen, change=self.credit))
+      idle.set()
+    =}
+  }
+}
+
+reactor VendingMachineTester {
+  input Dispensed
+  output current_state
+  output Coin
+  output Selection
+  state verdict = {= 0 =}
+  state dispenseWait_fired = {= False =}
+  reaction(startup) {=
+    assert self.verdict == 0, "SysML constraint violated: {\"reactor\":\"VendingMachineTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"VendingMachine::VendingMachineTest\"}"
+  =}
+  initial mode starting {
+    timer t_starting(100 msec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered VendingMachineTester.starting")
+      current_state.set("starting")
+    =}
+    reaction(t_starting) -> reset(coin1Wait) {=
+      _sysmlc_log.debug("exited VendingMachineTester.starting")
+      coin1Wait.set()
+    =}
+  }
+  mode coin1Wait {
+    timer t_coin1Wait(100 msec)
+    reaction(reset, startup) -> current_state, Coin {=
+      _sysmlc_log.debug("entered VendingMachineTester.coin1Wait")
+      current_state.set("coin1Wait")
+      if Coin.is_present:
+          raise RuntimeError("multiple modeled events on LF port Coin at the same tag; event coalescing is not supported")
+      Coin.set(_sysmlc_types.Coin(value=2))
+    =}
+    reaction(t_coin1Wait) -> reset(coin2Wait) {=
+      _sysmlc_log.debug("exited VendingMachineTester.coin1Wait")
+      coin2Wait.set()
+    =}
+  }
+  mode coin2Wait {
+    timer t_coin2Wait(100 msec)
+    reaction(reset, startup) -> current_state, Coin {=
+      _sysmlc_log.debug("entered VendingMachineTester.coin2Wait")
+      current_state.set("coin2Wait")
+      if Coin.is_present:
+          raise RuntimeError("multiple modeled events on LF port Coin at the same tag; event coalescing is not supported")
+      Coin.set(_sysmlc_types.Coin(value=2))
+    =}
+    reaction(t_coin2Wait) -> reset(dispenseWait) {=
+      _sysmlc_log.debug("exited VendingMachineTester.coin2Wait")
+      dispenseWait.set()
+    =}
+  }
+  mode dispenseWait {
+    timer t_dispenseWait(5 sec)
+    reaction(reset, startup) -> current_state, Selection {=
+      _sysmlc_log.debug("entered VendingMachineTester.dispenseWait")
+      current_state.set("dispenseWait")
+      if Selection.is_present:
+          raise RuntimeError("multiple modeled events on LF port Selection at the same tag; event coalescing is not supported")
+      Selection.set(_sysmlc_types.Selection(product=_sysmlc_types.Product.cola))
+      self.dispenseWait_fired = False
+    =}
+    reaction(Dispensed) -> reset(done) {=
+      if not self.dispenseWait_fired:
+          _sysmlc_log.debug("exited VendingMachineTester.dispenseWait")
+          done.set()
+          self.dispenseWait_fired = True
+    =}
+    reaction(t_dispenseWait) -> reset(fail) {=
+      if not self.dispenseWait_fired:
+          _sysmlc_log.debug("exited VendingMachineTester.dispenseWait")
+          fail.set()
+          self.dispenseWait_fired = True
+    =}
+  }
+  mode fail {
+    reaction(reset, startup) -> current_state, reset(done) {=
+      _sysmlc_log.debug("entered VendingMachineTester.fail")
+      current_state.set("fail")
+      self.verdict = 1
+      assert self.verdict == 0, "SysML constraint violated: {\"reactor\":\"VendingMachineTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"VendingMachine::VendingMachineTest\"}"
+      _sysmlc_log.debug("exited VendingMachineTester.fail")
+      done.set()
+    =}
+  }
+  mode done {
+    reaction(reset, startup) -> current_state {=
+      current_state.set("done")
+      request_stop()
+    =}
+  }
+}
+
+main reactor {
+  plant = new VendingMachine()
+  tb = new VendingMachineTester()
+  plant.Dispensed -> tb.Dispensed
+  tb.Coin -> plant.Coin
+  tb.Selection -> plant.Selection
+}

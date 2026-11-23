@@ -1,0 +1,19 @@
+# The Python side of the playground: sysmlc with Rosetta, pinned to the versions
+# that generated the examples. `uv sync` installs it into .venv; the run scripts
+# call it with `uv run sysmlc ...`.
+[project]
+name = "rosetta-playground"
+version = "1.0.0"
+requires-python = "==3.12.*"
+license = "BSD-2-Clause"
+dependencies = ["sysmlc", "sysmlc-rosetta", "sysmlc-library"]
+
+[tool.uv]
+package = false
+# sysmlc-rosetta asks for sysmlc from main; use the pinned commit instead.
+override-dependencies = ["sysmlc @ git+https://github.com/glacier-project/sysmlc-core@69e296f74c163e58395e261742288c12ab4904cf"]
+
+[tool.uv.sources]
+sysmlc         = { git = "https://github.com/glacier-project/sysmlc-core",    rev = "69e296f74c163e58395e261742288c12ab4904cf" }
+sysmlc-rosetta = { git = "https://github.com/glacier-project/sysmlc-rosetta", rev = "abe91ccfc3e1d3f9ea2c712d273f8a31add54e21" }
+sysmlc-library = { git = "https://github.com/glacier-project/sysmlc-library", rev = "bd8a5da8b0794baf11a8c197660e1d794992d5d5" }

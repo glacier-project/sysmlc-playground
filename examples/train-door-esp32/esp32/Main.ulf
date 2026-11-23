@@ -1,0 +1,55 @@
+// The train door that Rosetta generated in src/, as ESP-IDF firmware for the ESP32-C6.
+// The board's BOOT button (GPIO 9) is the OpenRequest; a timer simulates the train
+// moving every 8 s. The RGB LED shows the door: green opened, red blocked, off closed.
+import DoorBehavior from "src/DoorBehaviorMain.ulf"
+
+preamble {=
+  #include <stdio.h>
+  #include "driver/gpio.h"
+  #include "esp_timer.h"
+  #define NOW() (esp_timer_get_time() / 1e6)
+=}
+
+// Reads the button every 20 ms and sends one request each time it goes down.
+reactor BootButton {
+  output pressed: bool
+  timer poll(0, 20 msec)
+  state was_down: bool = {= false =}
+
+  reaction(startup) {=
+    gpio_config_t cfg = {
+      .pin_bit_mask = 1ULL << GPIO_NUM_9,
+      .mode = GPIO_MODE_INPUT,
+      .pull_up_en = GPIO_PULLUP_ENABLE,
+    };
+    gpio_config(&cfg);
+  =}
+
+  reaction(poll) -> pressed {=
+    bool down = gpio_get_level(GPIO_NUM_9) == 0;
+    if (down && !self->was_down) {
+      printf("[%5.2f s] open request (BOOT button)\n", NOW());
+      lf_set(pressed, true);
+    }
+    self->was_down = down;
+  =}
+}
+
+// The train moves every 8 s, starting 4 s after boot.
+reactor TrainMotion {
+  output motion: bool
+  timer t(4 sec, 8 sec)
+  reaction(t) -> motion {=
+    printf("[%5.2f s] train moving\n", NOW());
+    lf_set(motion, true);
+  =}
+}
+
+@platform("esp-idf")
+main reactor {
+  door = new DoorBehavior()
+  button = new BootButton()
+  train = new TrainMotion()
+  button.pressed -> door.OpenRequest
+  train.motion -> door.Motion
+}

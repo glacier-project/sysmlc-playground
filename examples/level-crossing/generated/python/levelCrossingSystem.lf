@@ -1,0 +1,482 @@
+target Python {
+  fast: true,
+  files: ["levelCrossingSystem_types.py"],
+}
+
+preamble {=
+  import logging
+  import levelCrossingSystem_types as _sysmlc_types
+  class _SysmlcTrace(logging.Formatter):
+      def format(self, record):
+          return f"[{lf.time.logical_elapsed() / 1e9:5.2f} s] {record.getMessage()}"
+  _sysmlc_log = logging.getLogger("sysmlc")
+  if not _sysmlc_log.handlers:
+      _sysmlc_log.addHandler(logging.StreamHandler())
+      _sysmlc_log.handlers[0].setFormatter(_SysmlcTrace())
+      _sysmlc_log.propagate = False
+  if _sysmlc_log.level == logging.NOTSET:
+      _sysmlc_log.setLevel(logging.DEBUG)
+=}
+
+reactor LevelCrossing_securing {
+  input BarrierFault
+  input _entry_order
+  output completed
+  output current_state
+  output exit_0
+  reset state barrierDown_fired = {= False =}
+  initial mode warnLights {
+    timer t_warnLights(400 msec)
+    reaction(reset, startup) _entry_order -> current_state {=
+      _sysmlc_log.debug("entered LevelCrossing.warnLights")
+      current_state.set("warnLights")
+    =}
+    reaction(t_warnLights) -> reset(bell) {=
+      _sysmlc_log.debug("exited LevelCrossing.warnLights")
+      bell.set()
+    =}
+  }
+  mode bell {
+    timer t_bell(400 msec)
+    reaction(reset, startup) _entry_order -> current_state {=
+      _sysmlc_log.debug("entered LevelCrossing.bell")
+      current_state.set("bell")
+    =}
+    reaction(t_bell) -> reset(barrierDown) {=
+      _sysmlc_log.debug("exited LevelCrossing.bell")
+      barrierDown.set()
+    =}
+  }
+  mode barrierDown {
+    timer t_barrierDown(700 msec)
+    reaction(reset, startup) _entry_order -> current_state {=
+      _sysmlc_log.debug("entered LevelCrossing.barrierDown")
+      current_state.set("barrierDown")
+      self.barrierDown_fired = False
+    =}
+    reaction(BarrierFault) -> exit_0 {=
+      if not self.barrierDown_fired:
+          if BarrierFault.value.severity >= 2:
+              _sysmlc_log.debug("exited LevelCrossing.barrierDown")
+              exit_0.set(True)
+              self.barrierDown_fired = True
+    =}
+    reaction(t_barrierDown) -> reset(done) {=
+      if not self.barrierDown_fired:
+          _sysmlc_log.debug("exited LevelCrossing.barrierDown")
+          done.set()
+          self.barrierDown_fired = True
+    =}
+  }
+  mode done {
+    reaction(reset, startup) _entry_order -> current_state, completed {=
+      current_state.set("done")
+      completed.set(True)
+    =}
+  }
+}
+
+reactor LevelCrossing_closed_bellCycle {
+  input _entry_order
+  input _exit
+  output completed
+  output current_state
+  output _busy
+  output _settled
+  output _exited
+  reset state _active = {= None =}
+  reset state _exit_requested = {= False =}
+  initial mode ringing {
+    timer t_ringing(1 sec)
+    reaction(reset, startup) _entry_order -> current_state, _busy, _settled {=
+      _sysmlc_log.debug("entered LevelCrossing.ringing")
+      current_state.set("ringing")
+      self._active = "ringing"
+      self._exit_requested = False
+      _settled.set(True)
+    =}
+    reaction(t_ringing) -> reset(quiet), _exited, _busy {=
+      _sysmlc_log.debug("exited LevelCrossing.ringing")
+      quiet.set()
+      self._active = None
+      if self._exit_requested:
+          _exited.set(True)
+          self._exit_requested = False
+      _busy.set(max(_busy.value, (lf.time.logical_elapsed(), lf.tag().microstep)) if _busy.is_present else (lf.time.logical_elapsed(), lf.tag().microstep))
+    =}
+  }
+  mode quiet {
+    timer t_quiet(500 msec)
+    reaction(reset, startup) _entry_order -> current_state, _busy, _settled {=
+      _sysmlc_log.debug("entered LevelCrossing.quiet")
+      current_state.set("quiet")
+      self._active = "quiet"
+      self._exit_requested = False
+      _settled.set(True)
+    =}
+    reaction(t_quiet) -> reset(done), _exited, _busy {=
+      _sysmlc_log.debug("exited LevelCrossing.quiet")
+      done.set()
+      self._active = None
+      if self._exit_requested:
+          _exited.set(True)
+          self._exit_requested = False
+      _busy.set(max(_busy.value, (lf.time.logical_elapsed(), lf.tag().microstep)) if _busy.is_present else (lf.time.logical_elapsed(), lf.tag().microstep))
+    =}
+  }
+  mode done {
+    reaction(reset, startup) _entry_order -> current_state, completed, _busy, _settled {=
+      current_state.set("done")
+      completed.set(True)
+      self._active = None
+      _settled.set(True)
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self._exit_requested = True
+    if self._active == "ringing":
+        _sysmlc_log.debug("exited LevelCrossing.ringing")
+        self._active = None
+        if self._exit_requested:
+            _exited.set(True)
+            self._exit_requested = False
+    elif self._active == "quiet":
+        _sysmlc_log.debug("exited LevelCrossing.quiet")
+        self._active = None
+        if self._exit_requested:
+            _exited.set(True)
+            self._exit_requested = False
+    elif self._active is None:
+        _exited.set(True)
+        self._exit_requested = False
+  =}
+}
+
+reactor LevelCrossing_closed_passage {
+  input TrainPassed
+  input _entry_order
+  input _exit
+  output completed
+  output current_state
+  output _busy
+  output _settled
+  output _exited
+  reset state _active = {= None =}
+  reset state _exit_requested = {= False =}
+  initial mode waiting {
+    reaction(reset, startup) _entry_order -> current_state, _busy, _settled {=
+      _sysmlc_log.debug("entered LevelCrossing.waiting")
+      current_state.set("waiting")
+      self._active = "waiting"
+      self._exit_requested = False
+      _settled.set(True)
+    =}
+    reaction(TrainPassed) -> reset(done), _exited, _busy {=
+      _sysmlc_log.debug("exited LevelCrossing.waiting")
+      done.set()
+      self._active = None
+      if self._exit_requested:
+          _exited.set(True)
+          self._exit_requested = False
+      _busy.set(max(_busy.value, (lf.time.logical_elapsed(), lf.tag().microstep)) if _busy.is_present else (lf.time.logical_elapsed(), lf.tag().microstep))
+    =}
+  }
+  mode done {
+    reaction(reset, startup) _entry_order -> current_state, completed, _busy, _settled {=
+      current_state.set("done")
+      completed.set(True)
+      self._active = None
+      _settled.set(True)
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self._exit_requested = True
+    if self._active == "waiting":
+        _sysmlc_log.debug("exited LevelCrossing.waiting")
+        self._active = None
+        if self._exit_requested:
+            _exited.set(True)
+            self._exit_requested = False
+    elif self._active is None:
+        _exited.set(True)
+        self._exit_requested = False
+  =}
+}
+
+reactor LevelCrossing_opening {
+  input _entry_order
+  output completed
+  output current_state
+  initial mode barrierUp {
+    timer t_barrierUp(700 msec)
+    reaction(reset, startup) _entry_order -> current_state {=
+      _sysmlc_log.debug("entered LevelCrossing.barrierUp")
+      current_state.set("barrierUp")
+    =}
+    reaction(t_barrierUp) -> reset(lightsOff) {=
+      _sysmlc_log.debug("exited LevelCrossing.barrierUp")
+      lightsOff.set()
+    =}
+  }
+  mode lightsOff {
+    timer t_lightsOff(400 msec)
+    reaction(reset, startup) _entry_order -> current_state {=
+      _sysmlc_log.debug("entered LevelCrossing.lightsOff")
+      current_state.set("lightsOff")
+    =}
+    reaction(t_lightsOff) -> reset(done) {=
+      _sysmlc_log.debug("exited LevelCrossing.lightsOff")
+      done.set()
+    =}
+  }
+  mode done {
+    reaction(reset, startup) _entry_order -> current_state, completed {=
+      current_state.set("done")
+      completed.set(True)
+    =}
+  }
+}
+
+reactor LevelCrossing(maxFaults = {= 3 =}) {
+  input TrainApproaching
+  input BarrierFault
+  input Reset
+  input TrainPassed
+  output current_state
+  output Reopened
+  state trainsPassed = {= 0 =}
+  state faults = {= 0 =}
+  reset state closed_bellCycle_done = {= False =}
+  reset state closed_passage_done = {= False =}
+  state _closed_busy = {= None =}
+  state _closed_pending = {= None =}
+  state _closed_sel = {= None =}
+  reaction(startup) {=
+    assert self.trainsPassed >= 0 and self.faults >= 0 and self.faults <= self.maxFaults, "SysML constraint violated: {\"reactor\":\"LevelCrossing\",\"check_id\":0,\"scope\":\"\",\"name\":\"counters\",\"behavior\":\"LevelCrossing::LevelCrossingBehavior\"}"
+  =}
+  initial mode open {
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered LevelCrossing.open")
+      current_state.set("open")
+    =}
+    reaction(TrainApproaching) -> reset(securing) {=
+      _sysmlc_log.debug("exited LevelCrossing.open")
+      securing.set()
+    =}
+  }
+  mode securing {
+    c_securing = new LevelCrossing_securing()
+    BarrierFault -> c_securing.BarrierFault
+    reaction(reset, startup) -> current_state, c_securing._entry_order {=
+      _sysmlc_log.debug("entered LevelCrossing.securing")
+      current_state.set("securing")
+    =}
+    reaction(c_securing.current_state) -> current_state {=
+      current_state.set("securing." + c_securing.current_state.value)
+    =}
+    reaction(c_securing.exit_0) -> reset(failSafe) {=
+      _sysmlc_log.debug("exited LevelCrossing.securing")
+      failSafe.set()
+    =}
+    reaction(c_securing.completed) -> reset(closed) {=
+      _sysmlc_log.debug("exited LevelCrossing.securing")
+      closed.set()
+    =}
+  }
+  mode closed {
+    c_bellCycle = new LevelCrossing_closed_bellCycle()
+    c_passage = new LevelCrossing_closed_passage()
+    TrainPassed -> c_passage.TrainPassed
+    reaction(reset, startup) -> current_state, c_bellCycle._entry_order, c_passage._entry_order {=
+      _sysmlc_log.debug("entered LevelCrossing.closed")
+      current_state.set("closed")
+      self.closed_bellCycle_done = False
+      self.closed_passage_done = False
+      self._closed_sel = None
+      self._closed_busy = {"c_bellCycle", "c_passage"}
+      self._closed_pending = ()
+    =}
+    reaction(BarrierFault) c_bellCycle._busy, c_passage._busy -> c_bellCycle._exit, reset(failSafe) {=
+      _tag = (lf.time.logical_elapsed(), lf.tag().microstep)
+      if self._closed_busy or c_bellCycle._busy.is_present or c_passage._busy.is_present:
+          if self._closed_pending:
+              raise RuntimeError("LevelCrossing::LevelCrossingBehavior: signal BarrierFault arrived at state closed while an earlier event is retained until its substates settle; overlapping retained events are not supported")
+          self._closed_pending = (2, None, _tag)
+      else:
+          self._closed_sel = (1, None)
+          c_bellCycle._exit.set(True)
+          failSafe.set()
+          self._closed_pending = None
+    =}
+    reaction(c_bellCycle.current_state) -> current_state {=
+      current_state.set("closed.bellCycle." + c_bellCycle.current_state.value)
+    =}
+    reaction(c_passage.current_state) -> current_state {=
+      current_state.set("closed.passage." + c_passage.current_state.value)
+    =}
+    reaction(c_bellCycle.completed, c_passage.completed) -> reset(opening) {=
+      if c_bellCycle.completed.is_present:
+          self.closed_bellCycle_done = True
+      if c_passage.completed.is_present:
+          self.closed_passage_done = True
+      if self.closed_bellCycle_done and self.closed_passage_done:
+          _sysmlc_log.debug("exited LevelCrossing.closed")
+          opening.set()
+          self._closed_pending = None
+    =}
+    reaction(c_bellCycle._busy, c_passage._busy, c_bellCycle._settled, c_passage._settled) -> c_bellCycle._exit, reset(failSafe) {=
+      if c_bellCycle._busy.is_present:
+          self._closed_busy.add("c_bellCycle")
+      elif c_bellCycle._settled.is_present:
+          self._closed_busy.discard("c_bellCycle")
+      if c_passage._busy.is_present:
+          self._closed_busy.add("c_passage")
+      elif c_passage._settled.is_present:
+          self._closed_busy.discard("c_passage")
+      _newest = max((p.value for p in (c_bellCycle._busy, c_passage._busy, ) if p.is_present), default=())
+      if self._closed_pending and _newest > self._closed_pending[2]:
+          raise RuntimeError("LevelCrossing::LevelCrossingBehavior: a substate of closed accepted an event that arrived after an event retained for closed; reordering overlapping events is not supported")
+      if not self._closed_busy and self._closed_pending:
+          _key, _value, _tag = self._closed_pending
+          self._closed_pending = ()
+          if _key == 2:
+              self._closed_sel = (1, None)
+              c_bellCycle._exit.set(True)
+              failSafe.set()
+              self._closed_pending = None
+    =}
+  }
+  mode opening {
+    c_opening = new LevelCrossing_opening()
+    reaction(reset, startup) -> current_state, c_opening._entry_order {=
+      _sysmlc_log.debug("entered LevelCrossing.opening")
+      current_state.set("opening")
+    =}
+    reaction(c_opening.current_state) -> current_state {=
+      current_state.set("opening." + c_opening.current_state.value)
+    =}
+    reaction(c_opening.completed) -> reset(open), Reopened {=
+      _sysmlc_log.debug("exited LevelCrossing.opening")
+      self.trainsPassed = self.trainsPassed + 1
+      assert self.trainsPassed >= 0 and self.faults >= 0 and self.faults <= self.maxFaults, "SysML constraint violated: {\"reactor\":\"LevelCrossing\",\"check_id\":0,\"scope\":\"\",\"name\":\"counters\",\"behavior\":\"LevelCrossing::LevelCrossingBehavior\"}"
+      if Reopened.is_present:
+          raise RuntimeError("multiple modeled events on LF port Reopened at the same tag; event coalescing is not supported")
+      Reopened.set(True)
+      open.set()
+    =}
+  }
+  mode failSafe {
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered LevelCrossing.failSafe")
+      current_state.set("failSafe")
+      self.faults = self.faults + 1
+      assert self.trainsPassed >= 0 and self.faults >= 0 and self.faults <= self.maxFaults, "SysML constraint violated: {\"reactor\":\"LevelCrossing\",\"check_id\":0,\"scope\":\"\",\"name\":\"counters\",\"behavior\":\"LevelCrossing::LevelCrossingBehavior\"}"
+    =}
+    reaction(Reset) -> reset(open) {=
+      _sysmlc_log.debug("exited LevelCrossing.failSafe")
+      open.set()
+    =}
+  }
+  reaction(c_bellCycle._exited) -> c_passage._exit {=
+    if self._closed_sel is not None:
+        if not self.closed_bellCycle_done:
+            pass
+        c_passage._exit.set(True)
+  =}
+  reaction(c_passage._exited) {=
+    if self._closed_sel is not None:
+        if not self.closed_passage_done:
+            pass
+        if self._closed_sel:
+            _key, _value = self._closed_sel
+            if _key == 1:
+                _sysmlc_log.debug("exited LevelCrossing.closed")
+        else:
+            _sysmlc_log.debug("exited LevelCrossing.closed")
+        self._closed_sel = None
+  =}
+}
+
+reactor LevelCrossingTester {
+  input Reopened
+  output current_state
+  output TrainApproaching
+  output TrainPassed
+  state verdict = {= 0 =}
+  state reopenWait_fired = {= False =}
+  reaction(startup) {=
+    assert self.verdict == 0, "SysML constraint violated: {\"reactor\":\"LevelCrossingTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"LevelCrossing::LevelCrossingTest\"}"
+  =}
+  initial mode sendApproach {
+    timer t_sendApproach(300 msec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered LevelCrossingTester.sendApproach")
+      current_state.set("sendApproach")
+    =}
+    reaction(t_sendApproach) -> reset(sendPassed), TrainApproaching {=
+      _sysmlc_log.debug("exited LevelCrossingTester.sendApproach")
+      if TrainApproaching.is_present:
+          raise RuntimeError("multiple modeled events on LF port TrainApproaching at the same tag; event coalescing is not supported")
+      TrainApproaching.set(True)
+      sendPassed.set()
+    =}
+  }
+  mode sendPassed {
+    timer t_sendPassed(3700 msec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered LevelCrossingTester.sendPassed")
+      current_state.set("sendPassed")
+    =}
+    reaction(t_sendPassed) -> reset(reopenWait), TrainPassed {=
+      _sysmlc_log.debug("exited LevelCrossingTester.sendPassed")
+      if TrainPassed.is_present:
+          raise RuntimeError("multiple modeled events on LF port TrainPassed at the same tag; event coalescing is not supported")
+      TrainPassed.set(True)
+      reopenWait.set()
+    =}
+  }
+  mode reopenWait {
+    timer t_reopenWait(10 sec)
+    reaction(reset, startup) -> current_state {=
+      _sysmlc_log.debug("entered LevelCrossingTester.reopenWait")
+      current_state.set("reopenWait")
+      self.reopenWait_fired = False
+    =}
+    reaction(Reopened) -> reset(done) {=
+      if not self.reopenWait_fired:
+          _sysmlc_log.debug("exited LevelCrossingTester.reopenWait")
+          done.set()
+          self.reopenWait_fired = True
+    =}
+    reaction(t_reopenWait) -> reset(fail) {=
+      if not self.reopenWait_fired:
+          _sysmlc_log.debug("exited LevelCrossingTester.reopenWait")
+          fail.set()
+          self.reopenWait_fired = True
+    =}
+  }
+  mode fail {
+    reaction(reset, startup) -> current_state, reset(done) {=
+      _sysmlc_log.debug("entered LevelCrossingTester.fail")
+      current_state.set("fail")
+      self.verdict = 1
+      assert self.verdict == 0, "SysML constraint violated: {\"reactor\":\"LevelCrossingTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"LevelCrossing::LevelCrossingTest\"}"
+      _sysmlc_log.debug("exited LevelCrossingTester.fail")
+      done.set()
+    =}
+  }
+  mode done {
+    reaction(reset, startup) -> current_state {=
+      current_state.set("done")
+      request_stop()
+    =}
+  }
+}
+
+main reactor {
+  plant = new LevelCrossing()
+  tb = new LevelCrossingTester()
+  plant.Reopened -> tb.Reopened
+  tb.TrainApproaching -> plant.TrainApproaching
+  tb.TrainPassed -> plant.TrainPassed
+}

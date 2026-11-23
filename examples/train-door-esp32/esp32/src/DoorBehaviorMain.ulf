@@ -1,0 +1,105 @@
+preamble {=
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include "DoorBehavior_types.h"
+  #include "lamp.h"
+  typedef enum { SYSMLC_CLOSED, SYSMLC_OPEN, SYSMLC_HOLDING } sysmlc_slot_t;
+  typedef struct { sysmlc_slot_t slot; int key; tag_t tag; sysmlc_payload_t value; } sysmlc_pending_t;
+  typedef enum { SYSMLC_IDLE, SYSMLC_ANCESTOR, SYSMLC_SELECTED } sysmlc_selection_state_t;
+  typedef struct { sysmlc_selection_state_t state; int key; sysmlc_payload_t value; } sysmlc_selection_t;
+  typedef enum { SYSMLC_DECLINED, SYSMLC_HELD, SYSMLC_ACCEPTED } sysmlc_outcome_t;
+  typedef struct { sysmlc_outcome_t outcome; tag_t tag; } sysmlc_consumption_t;
+  typedef struct { bool active; tag_t tag; sysmlc_payload_t value; } sysmlc_wait_t;
+=}
+
+reactor DoorBehavior {
+  input OpenRequest: bool
+  input Motion: bool
+  input CloseRequest: bool
+  output current_state: {= const char* =}
+  state lamp: int32_t = {= 0 =}
+  state closed_fired: bool = {= false =}
+  state opened_fired: bool = {= false =}
+  state blocked_fired: bool = {= false =}
+  state _t_blocked_due: instant_t = {= NEVER =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  initial mode closed {
+    reaction(startup) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        lf_set(current_state, ("closed"));
+        self->lamp = setLamp(0);
+        self->closed_fired = false;
+      }
+    =}
+    reaction(reset) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        lf_set(current_state, ("closed"));
+        self->lamp = setLamp(0);
+        self->closed_fired = false;
+      }
+    =}
+    reaction(OpenRequest) -> reset(opened) {=
+      if (!self->closed_fired) {
+        lf_set_mode(opened);
+        self->closed_fired = true;
+      }
+    =}
+    reaction(Motion) -> reset(blocked) {=
+      if (!self->closed_fired) {
+        lf_set_mode(blocked);
+        self->closed_fired = true;
+      }
+    =}
+  }
+  mode opened {
+    reaction(reset) -> current_state {=
+      lf_set(current_state, ("opened"));
+      self->lamp = setLamp(2);
+      self->opened_fired = false;
+    =}
+    reaction(CloseRequest) -> reset(closed) {=
+      if (!self->opened_fired) {
+        lf_set_mode(closed);
+        self->opened_fired = true;
+      }
+    =}
+    reaction(Motion) -> reset(blocked) {=
+      if (!self->opened_fired) {
+        lf_set_mode(blocked);
+        self->opened_fired = true;
+      }
+    =}
+  }
+  mode blocked {
+    timer t_blocked(2 sec)
+    reaction(reset) -> current_state {=
+      lf_set(current_state, ("blocked"));
+      self->lamp = setLamp(1);
+      self->_t_blocked_due = env->get_elapsed_logical_time(env) + 2000000000;
+      self->blocked_fired = false;
+    =}
+    reaction(Motion) -> reset(blocked) {=
+      if (!self->blocked_fired) {
+        lf_set_mode(blocked);
+        self->blocked_fired = true;
+      }
+    =}
+    reaction(t_blocked) -> reset(closed) {=
+      if (!self->blocked_fired) {
+        if (env->get_elapsed_logical_time(env) == self->_t_blocked_due) {
+          self->_t_blocked_due = NEVER;
+          lf_set_mode(closed);
+          self->blocked_fired = true;
+        }
+      }
+    =}
+  }
+}
+
+@platform("native")
+@logging("ERROR")
+main reactor {
+  m = new DoorBehavior()
+}
