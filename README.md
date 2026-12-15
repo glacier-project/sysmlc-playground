@@ -1,67 +1,77 @@
-# Rosetta playground: SysML v2 to Lingua Franca
+# SysMLC Playground
 
-Example from the talk *From SysML v2 to Lingua Franca: Compiling System Models
-into Modal Reactors with Rosetta* (Lingua Franca community, 25 November 2026), ready
-to run.
+Run a SysML v2 model with [Quake](https://github.com/glacier-project/sysmlc-quake)
+or compile it to Lingua Franca (LF) with
+[Rosetta](https://github.com/glacier-project/sysmlc-rosetta).
+Start with the [train door](examples/train-door) to compare the same test across
+a statechart simulation, Python, C and reactor-uc.
 
-[Rosetta](https://github.com/glacier-project/sysmlc-rosetta) compiles SysML v2 state
-machines and parts into Lingua Franca (LF) modal reactors, for Python, C and
-reactor-uc. Each example also holds the LF that Rosetta generated, in `generated/`, so you
-can read it without running anything.
+The examples build on [Rosetta Playground](https://github.com/sbgaia/rosetta-playground)
+from the talk *From SysML v2 to Lingua Franca: Compiling System Models
+into Modal Reactors with Rosetta* (25 November 2026).
 
 ## Setup
 
-Prerequisites:
+Open the repository in a VS Code Dev Container or GitHub Codespaces to install
+the host tools automatically. The [ESP32 hardware demo](examples/train-door-esp32)
+requires a local ESP-IDF installation and a board.
 
-- [`lfc` 0.13](https://github.com/lf-lang/lingua-franca/releases/tag/v0.13.0) and CMake.
-- For reactor-uc: [reactor-uc](https://github.com/lf-lang/reactor-uc/tree/micromode) on
-  branch `micromode`, with `REACTOR_UC_PATH` set to it. Build its compiler once with
+Without a Syside key, the scripts run the bundled YAML or build the bundled
+LF programs. To include edits to SysML or external C files, set
+`SYSIDE_LICENSE_KEY` in the container environment or as a Codespaces secret
+and rerun the script.
+
+For a local installation:
+
+- Install [uv](https://docs.astral.sh/uv/) and run `uv sync --locked` from
+  the repository root. This is enough to run the Quake examples.
+- To regenerate artifacts after editing SysML, export `SYSIDE_LICENSE_KEY`
+  with your [Syside licence](https://sensmetry.com/plans/).
+- Rosetta Python, C and reactor-uc need a C compiler, CMake and Java 17 or newer.
+  The container uses JDK 17.
+  For Python and C, install [`lfc` 0.13](https://github.com/lf-lang/lingua-franca/releases/tag/v0.13.0).
+- For reactor-uc, use the [same revision as the container](https://github.com/lf-lang/reactor-uc/tree/344d5b26a1fd090e85c49fcc224a8fb000dac619)
+  with its submodules. Set `REACTOR_UC_PATH` to the checkout and build its
+  compiler once using
   `$REACTOR_UC_PATH/ulf/bin/ulfc-dev --version`.
-- To regenerate the LF from the SysML:
-  - [uv](https://docs.astral.sh/uv/): `uv sync` installs sysmlc with Rosetta, at the versions
-    pinned in [`pyproject.toml`](pyproject.toml), into `.venv`;
-  - a Syside licence key in `SYSIDE_LICENSE_KEY`. Syside offers a **free academic licence**
-    for education and research: [sensmetry.com/plans](https://sensmetry.com/plans/).
 
-  Without a key, the scripts run the LF that is already in `generated/`.
-
-```bash
-export REACTOR_UC_PATH=~/reactor-uc
-uv sync                           # optional, to regenerate
-export SYSIDE_LICENSE_KEY=…       # optional, to regenerate
-./check_env.sh                    # says what is missing
-```
-
-**Codespace:** open this repository in GitHub Codespaces (Code → Codespaces → Create).
-Add your key as the `SYSIDE_LICENSE_KEY` Codespaces secret.
+Run `./check_env.sh --quake` to check just the Quake prerequisites or
+`./check_env.sh` for the full host toolchain. ESP32 hardware is optional.
 
 ## Run an example
 
-Every example is a folder in [`examples/`](examples):
-
 ```bash
 cd examples/train-door
-./run        # Python
-./run-c      # C
-./run-uc     # reactor-uc
-./run-esp32  # reactor-uc for ESP32
+./run-rosetta-python
+./run-rosetta-c
+./run-rosetta-uc
+./run-quake
 ```
 
-Each script does three steps, each with a comment: Rosetta turns `model/` into LF in
-`generated/` (only with a SysIDE key), the LF compiler builds the program, and the program runs.
-The build output goes to a log next to the LF, shown only when something fails. The models
-carry their own test, so a script ends with exit status 0 when the test passes. Change the
-model, `./run` again, and compare with `git diff`.
+The door should ignore the first request and open on the second at 3 s.
+See the [train-door tutorial](examples/train-door) for the expected output
+and an exercise that deliberately breaks the test.
 
-| Example | Scripts | What it shows |
-| --- | --- | --- |
-| [train-door](examples/train-door) | `run`, `run-c`, `run-uc` | The talk's running example: refuse to open within 2 s of motion, with its test in the model. |
-| [train-door-retime](examples/train-door-retime) | `run` | The same door blocked for 1 s: the request at 1.5 s is still refused. |
-| [furuta-pendulum](examples/furuta-pendulum) | `run`, `run-c` | Furuta pendulum in SysML v2. Overlapping transitions become a first-match chain. |
-| [furuta-pendulum-reorder](examples/furuta-pendulum-reorder) | `run` | One transition moved: the pendulum never stabilizes and the test fails. |
-| [train-door-esp32](examples/train-door-esp32) | `run-uc`, `run-esp32` | The door with a lamp behind a board function: printed here, an RGB LED on an ESP32-C6. |
-| [traffic-light](examples/traffic-light), [stopwatch](examples/stopwatch), [thermostat](examples/thermostat), [vending-machine](examples/vending-machine), [microwave](examples/microwave) | `run` | Small models from the paper's evaluation, one construct each. |
-| [milling-workcell](examples/milling-workcell), [batch-reactor](examples/batch-reactor), [charging-station](examples/charging-station), [level-crossing](examples/level-crossing) | `run` | The paper's case studies: nesting, parallel regions, cross-level priority, deep exit. |
+All 13 examples below have the same four scripts. You can also run them
+by path, for example `./examples/train-door/run-quake` from the repository
+root. Both C targets run on your computer. The Python trace shows simulated
+times, while the native traces highlight state changes.
+
+| Example | What it shows |
+| --- | --- |
+| [train-door](examples/train-door) | The talk's running example: refuse to open within 2 s of motion, with its test in the model. |
+| [train-door-retime](examples/train-door-retime) | The timer and request coincide at 1.5 s. Quake opens early and fails the test. Rosetta passes. |
+| [furuta-pendulum](examples/furuta-pendulum) | Pass `deterministic` or `nondeterministic` to any script to compare complementary and overlapping guards. |
+| [furuta-pendulum-reorder](examples/furuta-pendulum-reorder) | One transition moved: the pendulum never stabilizes and the test fails. |
+| [traffic-light](examples/traffic-light), [stopwatch](examples/stopwatch), [thermostat](examples/thermostat), [vending-machine](examples/vending-machine), [microwave](examples/microwave) | Small models from the paper's evaluation, one construct each. |
+| [milling-workcell](examples/milling-workcell), [batch-reactor](examples/batch-reactor), [charging-station](examples/charging-station), [level-crossing](examples/level-crossing) | The paper's case studies: nesting, parallel regions, cross-level priority, deep exit. |
+
+### Hardware integration
+
+The separate [ESP32-C6 demo](examples/train-door-esp32) connects the door
+to a lamp. Run `./run-rosetta-uc` to print the lamp colors locally.
+With ESP-IDF and a connected board, `./run-rosetta-esp32` builds and
+flashes the firmware.
 
 ## Editing the models in VS Code
 
