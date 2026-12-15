@@ -10,7 +10,10 @@ unguarded transition always wins. Rosetta even drops the two transitions that ca
 fire.
 
 ```bash
-./run
+./run-rosetta-python
+./run-rosetta-c
+./run-rosetta-uc
+./run-quake
 ```
 
 ```

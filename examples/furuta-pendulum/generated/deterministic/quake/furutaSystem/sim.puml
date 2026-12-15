@@ -1,0 +1,14 @@
+@startuml
+title PendulumSimulation
+state "PendulumSimulation" as PendulumSimulation {
+  [*] --> running
+  state "running" as running {
+    running : **entry** / _n_running = _n_running + 1; send('_tick_running_t1', n=_n_running, delay=0.005, _sysmlc_tick=('running', '_n_running'))
+    running --> broadcasting : 1:_tick_running_t1 [event.n == _n_running] / x = step(x, latest_u, 0.005)
+  }
+  state "broadcasting" as broadcasting {
+    broadcasting : **entry** / _sysmlc_route("AngleReading", "armPort", _sysmlc_payload=_sysmlc_new_AngleReading(theta=restrict_angle(x.theta), d_theta=x.d_theta, phi=x.phi, d_phi=x.d_phi))
+    broadcasting --> running : 1:Control [getattr(event, '_sysmlc_via', 'armPort') == 'armPort'] / latest_u = _sysmlc_payload_of(event).u
+  }
+}
+@enduml

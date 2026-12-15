@@ -1,0 +1,15 @@
+@startuml
+title FurutaMonitor
+state "FurutaMonitor" as FurutaMonitor {
+  [*] --> waiting
+  state "waiting" as waiting {
+    waiting : **entry** / _n_waiting = _n_waiting + 1; send('_tick_waiting_t1', n=_n_waiting, delay=15.0, _sysmlc_tick=('waiting', '_n_waiting'))
+    waiting --> fail : 1:_tick_waiting_t1 [event.n == _n_waiting]
+  }
+  state "fail" as fail {
+    fail : **entry** / verdict = 1; _a_fail = 1 if (True) else 0
+  }
+  waiting --> [*] : 2:Balanced [getattr(event, '_sysmlc_via', 'statusPort') == 'statusPort']
+  fail --> [*] : [_a_fail == 1]
+}
+@enduml

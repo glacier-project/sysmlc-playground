@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# The Furuta pendulum with one transition moved, on Python:
+# Rosetta turns the SysML model into LF, lfc builds it, and it runs.
+set -eo pipefail
+cd "$(dirname "$0")"
+
+# 1. SysML -> LF with Rosetta. Rosetta needs a Syside licence key; without one,
+#    the LF already in generated/rosetta/python is used.
+if [ -n "$SYSIDE_LICENSE_KEY" ]; then
+    uv run --locked sysmlc rosetta build model --target python --fast --timeout "20 sec" -o generated/rosetta/python \
+        2> generated/rosetta/python/rosetta.log || { cat generated/rosetta/python/rosetta.log; exit 1; }
+else
+    echo "SYSIDE_LICENSE_KEY is not set: using the LF already in generated/rosetta/python"
+fi
+
+# 2. LF -> Python program with lfc. Its output goes to a log, shown only if it fails.
+lfc -o generated/rosetta/python generated/rosetta/python/furutaSystem.lf \
+    > generated/rosetta/python/lfc.log 2>&1 || { cat generated/rosetta/python/lfc.log; exit 1; }
+
+# 3. Run it. The exit status is the result of the test inside the model (0 = passed).
+# The pendulum prints every physics step. Keep only the controller's modes, and print a
+# line only when the mode changes.
+generated/rosetta/python/bin/furutaSystem 2>&1 | grep -E "entered Controller.(swingUp|catching|stabilizing)|violated" \
+    | awk '$NF != last { print; last = $NF }'

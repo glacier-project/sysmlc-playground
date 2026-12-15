@@ -1,0 +1,47 @@
+@startuml
+title PendulumController
+state "PendulumController" as PendulumController {
+  [*] --> swingUp
+  state "swingUp" as swingUp {
+    swingUp --> sendSwingUpToCatching : 2:AngleReading [getattr(event, '_sysmlc_via', 'armPort') == 'armPort' and (abs(_sysmlc_payload_of(event).theta) < 0.1)]
+    swingUp --> sendSwingUp : 1:AngleReading [getattr(event, '_sysmlc_via', 'armPort') == 'armPort' and (abs(_sysmlc_payload_of(event).theta) >= 0.1)] / u = swingup_torque(_sysmlc_payload_of(event))
+  }
+  state "catching" as catching {
+    catching --> sendCatchingToStabilizing : 3:AngleReading [getattr(event, '_sysmlc_via', 'armPort') == 'armPort' and (abs(_sysmlc_payload_of(event).d_phi) < 0.05)] / _sysmlc_route("Balanced", "statusPort")
+    catching --> sendCatchingToSwingUp : 2:AngleReading [getattr(event, '_sysmlc_via', 'armPort') == 'armPort' and (abs(_sysmlc_payload_of(event).theta) > 0.2 and abs(_sysmlc_payload_of(event).d_phi) >= 0.05)]
+    catching --> sendCatching : 1:AngleReading [getattr(event, '_sysmlc_via', 'armPort') == 'armPort' and (abs(_sysmlc_payload_of(event).d_phi) >= 0.05 and abs(_sysmlc_payload_of(event).theta) <= 0.2)] / u = catch_torque(_sysmlc_payload_of(event))
+  }
+  state "stabilizing" as stabilizing {
+    stabilizing --> sendStabilizingToSwingUp : 2:AngleReading [getattr(event, '_sysmlc_via', 'armPort') == 'armPort' and (abs(_sysmlc_payload_of(event).theta) > 0.2)]
+    stabilizing --> sendStabilizing : 1:AngleReading [getattr(event, '_sysmlc_via', 'armPort') == 'armPort' and (abs(_sysmlc_payload_of(event).theta) <= 0.2)] / u = stabilize_torque(_sysmlc_payload_of(event))
+  }
+  state "sendSwingUp" as sendSwingUp {
+    sendSwingUp : **entry** / _sysmlc_route("Control", "armPort", _sysmlc_payload=_sysmlc_new_Control(u=u)); _a_sendSwingUp = 1 if (True) else 0
+    sendSwingUp --> swingUp : [_a_sendSwingUp == 1]
+  }
+  state "sendSwingUpToCatching" as sendSwingUpToCatching {
+    sendSwingUpToCatching : **entry** / _sysmlc_route("Control", "armPort", _sysmlc_payload=_sysmlc_new_Control(u=u)); _a_sendSwingUpToCatching = 1 if (True) else 0
+    sendSwingUpToCatching --> catching : [_a_sendSwingUpToCatching == 1]
+  }
+  state "sendCatching" as sendCatching {
+    sendCatching : **entry** / _sysmlc_route("Control", "armPort", _sysmlc_payload=_sysmlc_new_Control(u=u)); _a_sendCatching = 1 if (True) else 0
+    sendCatching --> catching : [_a_sendCatching == 1]
+  }
+  state "sendCatchingToStabilizing" as sendCatchingToStabilizing {
+    sendCatchingToStabilizing : **entry** / _sysmlc_route("Control", "armPort", _sysmlc_payload=_sysmlc_new_Control(u=u)); _a_sendCatchingToStabilizing = 1 if (True) else 0
+    sendCatchingToStabilizing --> stabilizing : [_a_sendCatchingToStabilizing == 1]
+  }
+  state "sendCatchingToSwingUp" as sendCatchingToSwingUp {
+    sendCatchingToSwingUp : **entry** / _sysmlc_route("Control", "armPort", _sysmlc_payload=_sysmlc_new_Control(u=u)); _a_sendCatchingToSwingUp = 1 if (True) else 0
+    sendCatchingToSwingUp --> swingUp : [_a_sendCatchingToSwingUp == 1]
+  }
+  state "sendStabilizing" as sendStabilizing {
+    sendStabilizing : **entry** / _sysmlc_route("Control", "armPort", _sysmlc_payload=_sysmlc_new_Control(u=u)); _a_sendStabilizing = 1 if (True) else 0
+    sendStabilizing --> stabilizing : [_a_sendStabilizing == 1]
+  }
+  state "sendStabilizingToSwingUp" as sendStabilizingToSwingUp {
+    sendStabilizingToSwingUp : **entry** / _sysmlc_route("Control", "armPort", _sysmlc_payload=_sysmlc_new_Control(u=u)); _a_sendStabilizingToSwingUp = 1 if (True) else 0
+    sendStabilizingToSwingUp --> swingUp : [_a_sendStabilizingToSwingUp == 1]
+  }
+}
+@enduml

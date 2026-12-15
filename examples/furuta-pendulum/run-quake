@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Simulate the pendulum, controller and monitor using Quake.
+set -eo pipefail
+cd "$(dirname "$0")"
+
+variant=${1-nondeterministic}
+source ./variant.sh
+out="generated/$variant/quake"
+
+# 1. Regenerate the selected variant when a Syside key is available.
+if [ -n "$SYSIDE_LICENSE_KEY" ]; then
+    mkdir -p "$out"
+    uv run --locked sysmlc quake build "model/$variant" -e "$package::furutaSystem" \
+        "${python_args[@]}" -o "$out"
+else
+    echo "SYSIDE_LICENSE_KEY is not set: using the files in $out"
+fi
+
+# 2. Keep controller mode changes and the monitor verdict from the 5 ms trace.
+uv run --locked quake-run "$out"/furutaSystem.yaml --until 20 --max-steps 100000 \
+    | awk '/ctrl: Step@/ && match($0, /(swingUp|catching|stabilizing).\], </) {
+        mode = substr($0, RSTART, RLENGTH)
+        if (mode != last) print
+        last = mode
+    }
+    /mon: Step@.*Balanced|^clock=/'

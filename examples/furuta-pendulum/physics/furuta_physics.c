@@ -1,7 +1,7 @@
 /* Furuta pendulum physics for C backends, a port of furuta_physics.py.
  *
- * Backs the model's calc defs by their plain names. The payload types come
- * from the header rosetta's C target generates for furutaSystem. */
+ * Each model's furuta_physics.h gives the generated payload types
+ * shared names so both controllers can use these functions. */
 #include "furuta_physics.h"
 
 #include <math.h>
@@ -62,8 +62,8 @@ static double _energy(double theta, double d_theta)
  * --------------------------------------------------------------------------- */
 
 /* FurutaPendulum::step */
-furuta_pendulum_deterministic_pendulum_state_t step(
-    furuta_pendulum_deterministic_pendulum_state_t x,
+furuta_pendulum_state_t step(
+    furuta_pendulum_state_t x,
     double u,
     double dt)
 {
@@ -96,7 +96,7 @@ furuta_pendulum_deterministic_pendulum_state_t step(
         + ALPHA * G * u
     );
 
-    furuta_pendulum_deterministic_pendulum_state_t next_x;
+    furuta_pendulum_state_t next_x;
     next_x.theta = x.theta + x0_dot * dt;
     next_x.d_theta = x.d_theta + x1_dot * dt;
     next_x.phi = x.phi + x2_dot * dt;
@@ -105,7 +105,7 @@ furuta_pendulum_deterministic_pendulum_state_t step(
 }
 
 /* FurutaPendulum::swingup_torque */
-double swingup_torque(furuta_pendulum_deterministic_angle_reading_t r)
+double swingup_torque(furuta_angle_reading_t r)
 {
     double th = restrict_angle(r.theta);
     double e = _energy(th, r.d_theta);
@@ -116,14 +116,14 @@ double swingup_torque(furuta_pendulum_deterministic_angle_reading_t r)
 }
 
 /* FurutaPendulum::catch_torque */
-double catch_torque(furuta_pendulum_deterministic_angle_reading_t r)
+double catch_torque(furuta_angle_reading_t r)
 {
     double th = restrict_angle(r.theta);
     return -1.0 * (th * CI1 + r.d_theta * CI2 + (r.phi - PHI2) * CI3 + r.d_phi * CI4);
 }
 
 /* FurutaPendulum::stabilize_torque */
-double stabilize_torque(furuta_pendulum_deterministic_angle_reading_t r)
+double stabilize_torque(furuta_angle_reading_t r)
 {
     double th = restrict_angle(r.theta);
     return -1.0 * (th * SI1 + r.d_theta * SI2 + (r.phi - PHI0) * SI3 + r.d_phi * SI4);

@@ -7,19 +7,27 @@ and a `Monitor` part that is the test: it passes when the controller reports `Ba
 and fails after 15 s otherwise.
 
 - [`model/nondeterministic`](model/nondeterministic): three transitions in `catching`
-  accept the same reading and their guards can overlap. Rosetta turns them into one
-  reaction with a first-match `if / elif` in declaration order. The physics is inside the
-  model, as Python `rep` bodies of `calc def`s.
+  accept the same reading and their guards can overlap. The first matching
+  transition in declaration order wins.
 - [`model/deterministic`](model/deterministic): the same controller with complementary
-  guards. The physics comes from the C files in [`physics/`](physics).
+  guards.
+
+All four scripts accept `deterministic` or `nondeterministic`. For example,
+compare `./run-quake deterministic` with `./run-quake nondeterministic`.
+With no argument, the scripts use these defaults.
 
 ```bash
-./run       # the nondeterministic model on Python
-./run-c     # the deterministic model on C
+./run-rosetta-python  # nondeterministic model
+./run-rosetta-c       # deterministic model
+./run-rosetta-uc      # deterministic model
+./run-quake           # nondeterministic model
 ```
 
-The pendulum prints every physics step, so the scripts show only the controller's mode
-changes:
+Quake and Rosetta Python use the embedded Python physics for the
+nondeterministic model and [external Python](physics/furuta_physics.py)
+for the deterministic one. Both native targets use [C](physics/furuta_physics.c).
+
+Rosetta Python shows the controller mode changes.
 
 ```
 [ 0.00 s] entered Controller.swingUp
@@ -27,11 +35,10 @@ changes:
 [ 2.52 s] entered Controller.stabilizing
 ```
 
-On C the controller switches to `stabilizing` after the same 505 physics steps of 5 ms
-(2.52 s). Both pass (exit status 0).
+All eight combinations pass (exit status 0).
 
 To see what happens when one transition moves, go to
 [`../furuta-pendulum-reorder`](../furuta-pendulum-reorder).
 
-Note: The controller's constants are tuned for starting with θ = −π. If the 
-pedulum starts with a different angle, the controller may not be able to swing it up.
+Note: The controller's constants are tuned for starting with θ = −π. If the
+pendulum starts with a different angle, the controller may not be able to swing it up.
