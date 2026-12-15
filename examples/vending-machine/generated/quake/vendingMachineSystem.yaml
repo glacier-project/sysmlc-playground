@@ -1,0 +1,128 @@
+quake_system:
+  version: 1
+  name: vendingMachineSystem
+  instances:
+  - name: plant
+    definition: VendingMachine
+    behavior: VendingMachine::VendingMachineBehavior
+    statechart:
+      name: VendingMachineBehavior
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nfrom VendingMachine_vendingMachineSystem_types
+        import Dispensed\nfrom VendingMachine_vendingMachineSystem_types import Dispensed
+        as _sysmlc_new_Dispensed\ndef _sysmlc_payload_of(event):\n    from types import
+        SimpleNamespace\n    if '_sysmlc_payload' in event.data:\n        return event.data['_sysmlc_payload']\n\
+        \    return SimpleNamespace(**event.data)\ncredit = 0\nprice = 3\nchosen =
+        \"water\""
+      root state:
+        name: VendingMachineBehavior
+        initial: idle
+        contract:
+        - always: '(credit >= 0) # sysmlc.constraint_id=0'
+        states:
+        - name: idle
+          transitions:
+          - event: Coin
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort' and 
+              (credit + _sysmlc_payload_of(event).value < price)
+            target: idle
+            action: credit = credit + _sysmlc_payload_of(event).value
+            priority: 2
+          - event: Coin
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort' and 
+              (credit + _sysmlc_payload_of(event).value >= price)
+            target: paid
+            action: credit = credit + _sysmlc_payload_of(event).value
+            priority: high
+        - name: paid
+          transitions:
+          - event: Selection
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: idle
+            action: "chosen = _sysmlc_payload_of(event).product\ncredit = credit -
+              price\n_sysmlc_route(\"Dispensed\", \"commPort\", _sysmlc_payload=_sysmlc_new_Dispensed(product=chosen,
+              change=credit))"
+            priority: high
+  - name: tb
+    definition: VendingMachineTester
+    behavior: VendingMachine::VendingMachineTest
+    statechart:
+      name: VendingMachineTest
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nfrom VendingMachine_vendingMachineSystem_types
+        import Coin, Dispensed, Selection\nfrom VendingMachine_vendingMachineSystem_types
+        import Coin as _sysmlc_new_Coin, Selection as _sysmlc_new_Selection\nverdict
+        = 0\n_n_starting = 0\n_n_coin1Wait = 0\n_n_coin2Wait = 0\n_n_dispenseWait
+        = 0\n_a_fail = 0"
+      root state:
+        name: VendingMachineTest
+        initial: starting
+        contract:
+        - always: '(verdict == 0) # sysmlc.constraint_id=0'
+        states:
+        - name: starting
+          on entry: "_n_starting = _n_starting + 1\nsend('_tick_starting_t1', n=_n_starting,
+            delay=0.1, _sysmlc_tick=('starting', '_n_starting'))"
+          transitions:
+          - event: _tick_starting_t1
+            guard: event.n == _n_starting
+            target: coin1Wait
+            priority: high
+        - name: coin1Wait
+          on entry: "_sysmlc_route(\"Coin\", \"commPort\", _sysmlc_payload=_sysmlc_new_Coin(value=2))\n\
+            _n_coin1Wait = _n_coin1Wait + 1\nsend('_tick_coin1Wait_t1', n=_n_coin1Wait,
+            delay=0.1, _sysmlc_tick=('coin1Wait', '_n_coin1Wait'))"
+          transitions:
+          - event: _tick_coin1Wait_t1
+            guard: event.n == _n_coin1Wait
+            target: coin2Wait
+            priority: high
+        - name: coin2Wait
+          on entry: "_sysmlc_route(\"Coin\", \"commPort\", _sysmlc_payload=_sysmlc_new_Coin(value=2))\n\
+            _n_coin2Wait = _n_coin2Wait + 1\nsend('_tick_coin2Wait_t1', n=_n_coin2Wait,
+            delay=0.1, _sysmlc_tick=('coin2Wait', '_n_coin2Wait'))"
+          transitions:
+          - event: _tick_coin2Wait_t1
+            guard: event.n == _n_coin2Wait
+            target: dispenseWait
+            priority: high
+        - name: dispenseWait
+          on entry: "_sysmlc_route(\"Selection\", \"commPort\", _sysmlc_payload=_sysmlc_new_Selection(product=\"\
+            cola\"))\n_n_dispenseWait = _n_dispenseWait + 1\nsend('_tick_dispenseWait_t1',
+            n=_n_dispenseWait, delay=5.0, _sysmlc_tick=('dispenseWait', '_n_dispenseWait'))"
+          transitions:
+          - event: Dispensed
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: done
+            priority: 2
+          - event: _tick_dispenseWait_t1
+            guard: event.n == _n_dispenseWait
+            target: fail
+            priority: high
+        - name: fail
+          on entry: "verdict = 1\n_a_fail = 1 if (True) else 0"
+          transitions:
+          - guard: _a_fail == 1
+            target: done
+        - name: done
+          type: final
+  routes:
+  - source: plant
+    source_port: commPort
+    signal: Dispensed
+    target: tb
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: Coin
+    target: plant
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: Selection
+    target: plant
+    target_port: commPort

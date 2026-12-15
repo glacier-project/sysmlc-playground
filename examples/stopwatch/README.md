@@ -3,5 +3,8 @@
 Timekeeping: start, stop, lap and reset.
 
 ```bash
-./run      # Rosetta generates the LF in generated/python, lfc builds it, and it runs
+./run-rosetta-python
+./run-rosetta-c
+./run-rosetta-uc
+./run-quake
 ```

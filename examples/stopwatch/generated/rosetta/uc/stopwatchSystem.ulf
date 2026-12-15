@@ -1,0 +1,196 @@
+preamble {=
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include "stopwatchSystem_types.h"
+  typedef enum { SYSMLC_CLOSED, SYSMLC_OPEN, SYSMLC_HOLDING } sysmlc_slot_t;
+  typedef struct { sysmlc_slot_t slot; int key; tag_t tag; sysmlc_payload_t value; } sysmlc_pending_t;
+  typedef enum { SYSMLC_IDLE, SYSMLC_ANCESTOR, SYSMLC_SELECTED } sysmlc_selection_state_t;
+  typedef struct { sysmlc_selection_state_t state; int key; sysmlc_payload_t value; } sysmlc_selection_t;
+  typedef enum { SYSMLC_DECLINED, SYSMLC_HELD, SYSMLC_ACCEPTED } sysmlc_outcome_t;
+  typedef struct { sysmlc_outcome_t outcome; tag_t tag; } sysmlc_consumption_t;
+  typedef struct { bool active; tag_t tag; sysmlc_payload_t value; } sysmlc_wait_t;
+=}
+
+reactor Stopwatch {
+  input StartCmd: bool
+  input StopCmd: bool
+  input ResetCmd: bool
+  output current_state: {= const char* =}
+  output Stopped: bool
+  state elapsed: int32_t = {= 0 =}
+  state stopped_fired: bool = {= false =}
+  state running_fired: bool = {= false =}
+  state _t_running_due: instant_t = {= NEVER =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  initial mode stopped {
+    reaction(startup) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Stopwatch.stopped");
+        lf_set(current_state, ("stopped"));
+        self->stopped_fired = false;
+      }
+    =}
+    reaction(reset) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Stopwatch.stopped");
+        lf_set(current_state, ("stopped"));
+        self->stopped_fired = false;
+      }
+    =}
+    reaction(StartCmd) -> reset(running) {=
+      if (!self->stopped_fired) {
+        LF_DEBUG(ENV, "%s", "exited Stopwatch.stopped");
+        lf_set_mode(running);
+        self->stopped_fired = true;
+      }
+    =}
+    reaction(ResetCmd) -> reset(stopped) {=
+      if (!self->stopped_fired) {
+        LF_DEBUG(ENV, "%s", "exited Stopwatch.stopped");
+        self->elapsed = 0;
+        lf_set_mode(stopped);
+        self->stopped_fired = true;
+      }
+    =}
+  }
+  mode running {
+    timer t_running(1 sec)
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered Stopwatch.running");
+      lf_set(current_state, ("running"));
+      self->_t_running_due = env->get_elapsed_logical_time(env) + 1000000000;
+      self->running_fired = false;
+    =}
+    reaction(t_running) -> reset(running) {=
+      if (!self->running_fired) {
+        if (env->get_elapsed_logical_time(env) == self->_t_running_due) {
+          self->_t_running_due = NEVER;
+          LF_DEBUG(ENV, "%s", "exited Stopwatch.running");
+          self->elapsed = self->elapsed + 1;
+          lf_set_mode(running);
+          self->running_fired = true;
+        }
+      }
+    =}
+    reaction(StopCmd) -> reset(stopped), Stopped {=
+      if (!self->running_fired) {
+        LF_DEBUG(ENV, "%s", "exited Stopwatch.running");
+        if (lf_is_present(Stopped)) {
+          throw("multiple modeled events on LF port Stopped at the same tag; event coalescing is not supported");
+        }
+        lf_set(Stopped, (true));
+        lf_set_mode(stopped);
+        self->running_fired = true;
+      }
+    =}
+  }
+}
+
+reactor StopwatchTester {
+  input Stopped: bool
+  output current_state: {= const char* =}
+  output StopCmd: bool
+  output StartCmd: bool
+  state verdict: int32_t = {= 0 =}
+  state stopWait_fired: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  reaction(startup) {=
+    if (!(self->verdict == 0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"StopwatchTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"Stopwatch::StopwatchTest\"}");
+      exit(1);
+    }
+  =}
+  initial mode starting {
+    timer t_starting(100 msec)
+    reaction(startup) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered StopwatchTester.starting");
+        lf_set(current_state, ("starting"));
+      }
+    =}
+    reaction(reset) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered StopwatchTester.starting");
+        lf_set(current_state, ("starting"));
+      }
+    =}
+    reaction(t_starting) -> reset(runningWait), StartCmd {=
+      LF_DEBUG(ENV, "%s", "exited StopwatchTester.starting");
+      if (lf_is_present(StartCmd)) {
+        throw("multiple modeled events on LF port StartCmd at the same tag; event coalescing is not supported");
+      }
+      lf_set(StartCmd, (true));
+      lf_set_mode(runningWait);
+    =}
+  }
+  mode runningWait {
+    timer t_runningWait(3400 msec)
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered StopwatchTester.runningWait");
+      lf_set(current_state, ("runningWait"));
+    =}
+    reaction(t_runningWait) -> reset(stopWait) {=
+      LF_DEBUG(ENV, "%s", "exited StopwatchTester.runningWait");
+      lf_set_mode(stopWait);
+    =}
+  }
+  mode stopWait {
+    timer t_stopWait(10 sec)
+    reaction(reset) -> current_state, StopCmd {=
+      LF_DEBUG(ENV, "%s", "entered StopwatchTester.stopWait");
+      lf_set(current_state, ("stopWait"));
+      if (lf_is_present(StopCmd)) {
+        throw("multiple modeled events on LF port StopCmd at the same tag; event coalescing is not supported");
+      }
+      lf_set(StopCmd, (true));
+      self->stopWait_fired = false;
+    =}
+    reaction(Stopped) -> reset(done) {=
+      if (!self->stopWait_fired) {
+        LF_DEBUG(ENV, "%s", "exited StopwatchTester.stopWait");
+        lf_set_mode(done);
+        self->stopWait_fired = true;
+      }
+    =}
+    reaction(t_stopWait) -> reset(fail) {=
+      if (!self->stopWait_fired) {
+        LF_DEBUG(ENV, "%s", "exited StopwatchTester.stopWait");
+        lf_set_mode(fail);
+        self->stopWait_fired = true;
+      }
+    =}
+  }
+  mode fail {
+    reaction(reset) -> current_state, reset(done) {=
+      LF_DEBUG(ENV, "%s", "entered StopwatchTester.fail");
+      lf_set(current_state, ("fail"));
+      self->verdict = 1;
+      if (!(self->verdict == 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"StopwatchTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"Stopwatch::StopwatchTest\"}");
+        exit(1);
+      }
+      LF_DEBUG(ENV, "%s", "exited StopwatchTester.fail");
+      lf_set_mode(done);
+    =}
+  }
+  mode done {
+    reaction(reset) -> current_state {=
+      lf_set(current_state, ("done"));
+    =}
+  }
+}
+
+@platform("native")
+@fast(true)
+@logging("ERROR")
+main reactor {
+  plant = new Stopwatch()
+  tb = new StopwatchTester()
+  plant.Stopped -> tb.Stopped
+  tb.StartCmd -> plant.StartCmd
+  tb.StopCmd -> plant.StopCmd
+}

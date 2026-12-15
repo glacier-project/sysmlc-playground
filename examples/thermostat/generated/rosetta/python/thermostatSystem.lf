@@ -1,0 +1,81 @@
+target Python {
+  fast: true,
+  timeout: 20500 msec,
+}
+
+preamble {=
+  import logging
+  class _SysmlcTrace(logging.Formatter):
+      def format(self, record):
+          return f"[{lf.time.logical_elapsed() / 1e9:5.2f} s] {record.getMessage()}"
+  _sysmlc_log = logging.getLogger("sysmlc")
+  if not _sysmlc_log.handlers:
+      _sysmlc_log.addHandler(logging.StreamHandler())
+      _sysmlc_log.handlers[0].setFormatter(_SysmlcTrace())
+      _sysmlc_log.propagate = False
+  if _sysmlc_log.level == logging.NOTSET:
+      _sysmlc_log.setLevel(logging.DEBUG)
+=}
+
+reactor Thermostat(setpoint = {= 21.0 =}, hysteresis = {= 0.5 =}) {
+  output current_state
+  state temperature = {= 18.0 =}
+  state heating_fired = {= False =}
+  state _t_heating_due = {= None =}
+  state idle_fired = {= False =}
+  state _t_idle_due = {= None =}
+  reaction(startup) {=
+    assert self.temperature >= 5.0 and self.temperature <= 40.0, "SysML constraint violated: {\"reactor\":\"Thermostat\",\"check_id\":0,\"scope\":\"\",\"name\":\"tempBand\",\"behavior\":\"Thermostat::ThermostatBehavior\"}"
+    assert self.setpoint > 5.0, "SysML constraint violated: {\"reactor\":\"Thermostat\",\"check_id\":1,\"scope\":\"\",\"name\":\"setpointPositive\",\"behavior\":\"Thermostat::ThermostatBehavior\"}"
+  =}
+  initial mode heating {
+    timer t_heating(1 sec)
+    reaction(reset, startup) -> current_state, reset(idle) {=
+      _sysmlc_log.debug("entered Thermostat.heating")
+      current_state.set("heating")
+      self._t_heating_due = lf.time.logical_elapsed() + 1000000000
+      self.heating_fired = False
+      if self.temperature >= self.setpoint + self.hysteresis:
+          _sysmlc_log.debug("exited Thermostat.heating")
+          idle.set()
+          self.heating_fired = True
+    =}
+    reaction(t_heating) -> reset(heating) {=
+      if not self.heating_fired:
+          if lf.time.logical_elapsed() == self._t_heating_due:
+              self._t_heating_due = None
+              _sysmlc_log.debug("exited Thermostat.heating")
+              self.temperature = self.temperature + 0.8
+              assert self.temperature >= 5.0 and self.temperature <= 40.0, "SysML constraint violated: {\"reactor\":\"Thermostat\",\"check_id\":0,\"scope\":\"\",\"name\":\"tempBand\",\"behavior\":\"Thermostat::ThermostatBehavior\"}"
+              heating.set()
+              self.heating_fired = True
+    =}
+  }
+  mode idle {
+    timer t_idle(1 sec)
+    reaction(reset, startup) -> current_state, reset(heating) {=
+      _sysmlc_log.debug("entered Thermostat.idle")
+      current_state.set("idle")
+      self._t_idle_due = lf.time.logical_elapsed() + 1000000000
+      self.idle_fired = False
+      if self.temperature <= self.setpoint - self.hysteresis:
+          _sysmlc_log.debug("exited Thermostat.idle")
+          heating.set()
+          self.idle_fired = True
+    =}
+    reaction(t_idle) -> reset(idle) {=
+      if not self.idle_fired:
+          if lf.time.logical_elapsed() == self._t_idle_due:
+              self._t_idle_due = None
+              _sysmlc_log.debug("exited Thermostat.idle")
+              self.temperature = self.temperature - 0.3
+              assert self.temperature >= 5.0 and self.temperature <= 40.0, "SysML constraint violated: {\"reactor\":\"Thermostat\",\"check_id\":0,\"scope\":\"\",\"name\":\"tempBand\",\"behavior\":\"Thermostat::ThermostatBehavior\"}"
+              idle.set()
+              self.idle_fired = True
+    =}
+  }
+}
+
+main reactor {
+  plant = new Thermostat()
+}

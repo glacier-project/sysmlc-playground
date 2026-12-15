@@ -1,0 +1,36 @@
+@startuml
+title MicrowaveBehavior
+state "MicrowaveBehavior" as MicrowaveBehavior {
+  [*] --> idle
+  state "idle" as idle {
+    idle --> cooking : 1:StartCmd [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "cooking" as cooking {
+    [*] --> cookingheating
+    cooking --> idle : 1:DoorOpen
+    cooking --> idle : ['cooking' in _sysmlc_quake_completions] / _sysmlc_route("Finished", "commPort")
+    state "cooking::heating" as cookingheating {
+      cookingheating --> cookingpaused : 1:PauseCmd
+      state "cooking::heating::heater" as cookingheatingheater {
+        [*] --> cookingheatingheaterwarming
+        state "cooking::heating::heater::warming" as cookingheatingheaterwarming {
+          cookingheatingheaterwarming : **entry** / _n_cooking__heating__heater__warming = _n_cooking__heating__heater__warming + 1; send('_tick_cooking__heating__heater__warming_t1', n=_n_cooking__heating__heater__warming, delay=0.4, _sysmlc_tick=('cooking::heating::heater::warming', '_n_cooking__heating__heater__warming'))
+        }
+        cookingheatingheaterwarming --> [*] : 1:_tick_cooking__heating__heater__warming_t1 [event.n == _n_cooking__heating__heater__warming]
+      }
+      --
+      state "cooking::heating::turntable" as cookingheatingturntable {
+        [*] --> cookingheatingturntablerotating
+        state "cooking::heating::turntable::rotating" as cookingheatingturntablerotating {
+          cookingheatingturntablerotating : **entry** / _n_cooking__heating__turntable__rotating = _n_cooking__heating__turntable__rotating + 1; send('_tick_cooking__heating__turntable__rotating_t1', n=_n_cooking__heating__turntable__rotating, delay=0.6, _sysmlc_tick=('cooking::heating::turntable::rotating', '_n_cooking__heating__turntable__rotating'))
+        }
+        cookingheatingturntablerotating --> [*] : 1:_tick_cooking__heating__turntable__rotating_t1 [event.n == _n_cooking__heating__turntable__rotating]
+      }
+    }
+    state "cooking::paused" as cookingpaused {
+      cookingpaused --> cookingheating : 1:ResumeCmd
+    }
+    cookingheating --> [*] : ['cooking::heating' in _sysmlc_quake_completions]
+  }
+}
+@enduml

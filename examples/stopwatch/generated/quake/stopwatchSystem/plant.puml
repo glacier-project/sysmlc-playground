@@ -1,0 +1,15 @@
+@startuml
+title StopwatchBehavior
+state "StopwatchBehavior" as StopwatchBehavior {
+  [*] --> stopped
+  state "stopped" as stopped {
+    stopped --> running : 2:StartCmd [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+    stopped --> stopped : 1:ResetCmd / elapsed = 0
+  }
+  state "running" as running {
+    running : **entry** / _n_running = _n_running + 1; send('_tick_running_t1', n=_n_running, delay=1.0, _sysmlc_tick=('running', '_n_running'))
+    running --> running : 2:_tick_running_t1 [event.n == _n_running] / elapsed = elapsed + 1
+    running --> stopped : 1:StopCmd [getattr(event, '_sysmlc_via', 'commPort') == 'commPort'] / _sysmlc_route("Stopped", "commPort")
+  }
+}
+@enduml

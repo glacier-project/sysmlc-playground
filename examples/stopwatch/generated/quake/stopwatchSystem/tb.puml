@@ -1,0 +1,23 @@
+@startuml
+title StopwatchTest
+state "StopwatchTest" as StopwatchTest {
+  [*] --> starting
+  state "starting" as starting {
+    starting : **entry** / _n_starting = _n_starting + 1; send('_tick_starting_t1', n=_n_starting, delay=0.1, _sysmlc_tick=('starting', '_n_starting'))
+    starting --> runningWait : 1:_tick_starting_t1 [event.n == _n_starting] / _sysmlc_route("StartCmd", "commPort")
+  }
+  state "runningWait" as runningWait {
+    runningWait : **entry** / _n_runningWait = _n_runningWait + 1; send('_tick_runningWait_t1', n=_n_runningWait, delay=3.4, _sysmlc_tick=('runningWait', '_n_runningWait'))
+    runningWait --> stopWait : 1:_tick_runningWait_t1 [event.n == _n_runningWait]
+  }
+  state "stopWait" as stopWait {
+    stopWait : **entry** / _sysmlc_route("StopCmd", "commPort"); _n_stopWait = _n_stopWait + 1; send('_tick_stopWait_t1', n=_n_stopWait, delay=10.0, _sysmlc_tick=('stopWait', '_n_stopWait'))
+    stopWait --> fail : 1:_tick_stopWait_t1 [event.n == _n_stopWait]
+  }
+  state "fail" as fail {
+    fail : **entry** / verdict = 1; _a_fail = 1 if (True) else 0
+  }
+  stopWait --> [*] : 2:Stopped [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  fail --> [*] : [_a_fail == 1]
+}
+@enduml

@@ -1,0 +1,27 @@
+@startuml
+title VendingMachineTest
+state "VendingMachineTest" as VendingMachineTest {
+  [*] --> starting
+  state "starting" as starting {
+    starting : **entry** / _n_starting = _n_starting + 1; send('_tick_starting_t1', n=_n_starting, delay=0.1, _sysmlc_tick=('starting', '_n_starting'))
+    starting --> coin1Wait : 1:_tick_starting_t1 [event.n == _n_starting]
+  }
+  state "coin1Wait" as coin1Wait {
+    coin1Wait : **entry** / _sysmlc_route("Coin", "commPort", _sysmlc_payload=_sysmlc_new_Coin(value=2)); _n_coin1Wait = _n_coin1Wait + 1; send('_tick_coin1Wait_t1', n=_n_coin1Wait, delay=0.1, _sysmlc_tick=('coin1Wait', '_n_coin1Wait'))
+    coin1Wait --> coin2Wait : 1:_tick_coin1Wait_t1 [event.n == _n_coin1Wait]
+  }
+  state "coin2Wait" as coin2Wait {
+    coin2Wait : **entry** / _sysmlc_route("Coin", "commPort", _sysmlc_payload=_sysmlc_new_Coin(value=2)); _n_coin2Wait = _n_coin2Wait + 1; send('_tick_coin2Wait_t1', n=_n_coin2Wait, delay=0.1, _sysmlc_tick=('coin2Wait', '_n_coin2Wait'))
+    coin2Wait --> dispenseWait : 1:_tick_coin2Wait_t1 [event.n == _n_coin2Wait]
+  }
+  state "dispenseWait" as dispenseWait {
+    dispenseWait : **entry** / _sysmlc_route("Selection", "commPort", _sysmlc_payload=_sysmlc_new_Selection(product="cola")); _n_dispenseWait = _n_dispenseWait + 1; send('_tick_dispenseWait_t1', n=_n_dispenseWait, delay=5.0, _sysmlc_tick=('dispenseWait', '_n_dispenseWait'))
+    dispenseWait --> fail : 1:_tick_dispenseWait_t1 [event.n == _n_dispenseWait]
+  }
+  state "fail" as fail {
+    fail : **entry** / verdict = 1; _a_fail = 1 if (True) else 0
+  }
+  dispenseWait --> [*] : 2:Dispensed [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  fail --> [*] : [_a_fail == 1]
+}
+@enduml

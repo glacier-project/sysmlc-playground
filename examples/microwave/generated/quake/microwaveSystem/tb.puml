@@ -1,0 +1,19 @@
+@startuml
+title MicrowaveTest
+state "MicrowaveTest" as MicrowaveTest {
+  [*] --> starting
+  state "starting" as starting {
+    starting : **entry** / _n_starting = _n_starting + 1; send('_tick_starting_t1', n=_n_starting, delay=0.1, _sysmlc_tick=('starting', '_n_starting'))
+    starting --> cookingWait : 1:_tick_starting_t1 [event.n == _n_starting] / _sysmlc_route("StartCmd", "commPort")
+  }
+  state "cookingWait" as cookingWait {
+    cookingWait : **entry** / _n_cookingWait = _n_cookingWait + 1; send('_tick_cookingWait_t1', n=_n_cookingWait, delay=5.0, _sysmlc_tick=('cookingWait', '_n_cookingWait'))
+    cookingWait --> fail : 1:_tick_cookingWait_t1 [event.n == _n_cookingWait]
+  }
+  state "fail" as fail {
+    fail : **entry** / verdict = 1; _a_fail = 1 if (True) else 0
+  }
+  cookingWait --> [*] : 2:Finished [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  fail --> [*] : [_a_fail == 1]
+}
+@enduml

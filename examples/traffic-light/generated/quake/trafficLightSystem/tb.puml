@@ -1,0 +1,19 @@
+@startuml
+title TrafficLightTest
+state "TrafficLightTest" as TrafficLightTest {
+  [*] --> waitGreen
+  state "waitGreen" as waitGreen {
+    waitGreen : **entry** / _n_waitGreen = _n_waitGreen + 1; send('_tick_waitGreen_t1', n=_n_waitGreen, delay=5.0, _sysmlc_tick=('waitGreen', '_n_waitGreen'))
+    waitGreen --> walkWait : 1:_tick_waitGreen_t1 [event.n == _n_waitGreen]
+  }
+  state "walkWait" as walkWait {
+    walkWait : **entry** / _sysmlc_route("PedestrianRequest", "commPort"); _n_walkWait = _n_walkWait + 1; send('_tick_walkWait_t1', n=_n_walkWait, delay=15.0, _sysmlc_tick=('walkWait', '_n_walkWait'))
+    walkWait --> fail : 1:_tick_walkWait_t1 [event.n == _n_walkWait]
+  }
+  state "fail" as fail {
+    fail : **entry** / verdict = 1; _a_fail = 1 if (True) else 0
+  }
+  walkWait --> [*] : 2:WalkOn [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  fail --> [*] : [_a_fail == 1]
+}
+@enduml

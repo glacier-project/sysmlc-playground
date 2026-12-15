@@ -1,0 +1,23 @@
+@startuml
+title TrafficLightBehavior
+state "TrafficLightBehavior" as TrafficLightBehavior {
+  [*] --> showRed
+  state "showRed" as showRed {
+    showRed : **entry** / color = "red"; requested = False; _n_showRed = _n_showRed + 1; send('_tick_showRed_t1', n=_n_showRed, delay=4.0, _sysmlc_tick=('showRed', '_n_showRed'))
+    showRed --> showGreen : 1:_tick_showRed_t1 [event.n == _n_showRed]
+  }
+  state "showGreen" as showGreen {
+    showGreen : **entry** / color = "green"; _n_showGreen = _n_showGreen + 1; send('_tick_showGreen_t1', n=_n_showGreen, delay=6.0, _sysmlc_tick=('showGreen', '_n_showGreen'))
+    showGreen --> walkRequest : 2:PedestrianRequest [getattr(event, '_sysmlc_via', 'commPort') == 'commPort'] / requested = True
+    showGreen --> showYellow : 1:_tick_showGreen_t1 [event.n == _n_showGreen]
+  }
+  state "walkRequest" as walkRequest {
+    walkRequest : **entry** / _a_walkRequest = 1 if (True) else 0
+    walkRequest --> showYellow : [_a_walkRequest == 1] / _sysmlc_route("WalkOn", "commPort")
+  }
+  state "showYellow" as showYellow {
+    showYellow : **entry** / color = "yellow"; _n_showYellow = _n_showYellow + 1; send('_tick_showYellow_t1', n=_n_showYellow, delay=2.0, _sysmlc_tick=('showYellow', '_n_showYellow'))
+    showYellow --> showRed : 1:_tick_showYellow_t1 [event.n == _n_showYellow]
+  }
+}
+@enduml

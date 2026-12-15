@@ -1,0 +1,110 @@
+quake_system:
+  version: 1
+  name: trafficLightSystem
+  instances:
+  - name: plant
+    definition: TrafficLight
+    behavior: TrafficLight::TrafficLightBehavior
+    statechart:
+      name: TrafficLightBehavior
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\ncolor = \"red\"\n\
+        requested = False\n_n_showRed = 0\n_n_showGreen = 0\n_n_showYellow = 0\n_a_walkRequest
+        = 0"
+      root state:
+        name: TrafficLightBehavior
+        initial: showRed
+        states:
+        - name: showRed
+          on entry: "color = \"red\"\nrequested = False\n_n_showRed = _n_showRed +
+            1\nsend('_tick_showRed_t1', n=_n_showRed, delay=4.0, _sysmlc_tick=('showRed',
+            '_n_showRed'))"
+          transitions:
+          - event: _tick_showRed_t1
+            guard: event.n == _n_showRed
+            target: showGreen
+            priority: high
+        - name: showGreen
+          on entry: "color = \"green\"\n_n_showGreen = _n_showGreen + 1\nsend('_tick_showGreen_t1',
+            n=_n_showGreen, delay=6.0, _sysmlc_tick=('showGreen', '_n_showGreen'))"
+          transitions:
+          - event: PedestrianRequest
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: walkRequest
+            action: requested = True
+            priority: 2
+          - event: _tick_showGreen_t1
+            guard: event.n == _n_showGreen
+            target: showYellow
+            priority: high
+        - name: walkRequest
+          on entry: _a_walkRequest = 1 if (True) else 0
+          transitions:
+          - guard: _a_walkRequest == 1
+            target: showYellow
+            action: _sysmlc_route("WalkOn", "commPort")
+        - name: showYellow
+          on entry: "color = \"yellow\"\n_n_showYellow = _n_showYellow + 1\nsend('_tick_showYellow_t1',
+            n=_n_showYellow, delay=2.0, _sysmlc_tick=('showYellow', '_n_showYellow'))"
+          transitions:
+          - event: _tick_showYellow_t1
+            guard: event.n == _n_showYellow
+            target: showRed
+            priority: high
+  - name: tb
+    definition: TrafficLightTester
+    behavior: TrafficLight::TrafficLightTest
+    statechart:
+      name: TrafficLightTest
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nverdict = 0\n_n_waitGreen
+        = 0\n_n_walkWait = 0\n_a_fail = 0"
+      root state:
+        name: TrafficLightTest
+        initial: waitGreen
+        contract:
+        - always: '(verdict == 0) # sysmlc.constraint_id=0'
+        states:
+        - name: waitGreen
+          on entry: "_n_waitGreen = _n_waitGreen + 1\nsend('_tick_waitGreen_t1', n=_n_waitGreen,
+            delay=5.0, _sysmlc_tick=('waitGreen', '_n_waitGreen'))"
+          transitions:
+          - event: _tick_waitGreen_t1
+            guard: event.n == _n_waitGreen
+            target: walkWait
+            priority: high
+        - name: walkWait
+          on entry: "_sysmlc_route(\"PedestrianRequest\", \"commPort\")\n_n_walkWait
+            = _n_walkWait + 1\nsend('_tick_walkWait_t1', n=_n_walkWait, delay=15.0,
+            _sysmlc_tick=('walkWait', '_n_walkWait'))"
+          transitions:
+          - event: WalkOn
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: done
+            priority: 2
+          - event: _tick_walkWait_t1
+            guard: event.n == _n_walkWait
+            target: fail
+            priority: high
+        - name: fail
+          on entry: "verdict = 1\n_a_fail = 1 if (True) else 0"
+          transitions:
+          - guard: _a_fail == 1
+            target: done
+        - name: done
+          type: final
+  routes:
+  - source: plant
+    source_port: commPort
+    signal: WalkOn
+    target: tb
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: PedestrianRequest
+    target: plant
+    target_port: commPort

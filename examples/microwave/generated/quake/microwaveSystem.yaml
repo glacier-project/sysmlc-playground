@@ -1,0 +1,139 @@
+quake_system:
+  version: 1
+  name: microwaveSystem
+  instances:
+  - name: plant
+    definition: Microwave
+    behavior: Microwave::MicrowaveBehavior
+    statechart:
+      name: MicrowaveBehavior
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {\"cooking::heating\"\
+        : [\"cooking::heating::heater\", \"cooking::heating::turntable\"]}, \"version\"\
+        : 2}\nif not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\n_n_cooking__heating__heater__warming
+        = 0\n_n_cooking__heating__turntable__rotating = 0"
+      root state:
+        name: MicrowaveBehavior
+        initial: idle
+        states:
+        - name: idle
+          transitions:
+          - event: StartCmd
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: cooking
+            priority: high
+        - name: cooking
+          initial: cooking::heating
+          transitions:
+          - event: DoorOpen
+            target: idle
+            priority: high
+          - guard: "'cooking' in _sysmlc_quake_completions"
+            target: idle
+            action: _sysmlc_route("Finished", "commPort")
+          states:
+          - name: cooking::heating
+            transitions:
+            - event: PauseCmd
+              target: cooking::paused
+              priority: high
+            - guard: "'cooking::heating' in _sysmlc_quake_completions"
+              target: cooking::done
+            parallel states:
+            - name: cooking::heating::heater
+              initial: cooking::heating::heater::warming
+              states:
+              - name: cooking::heating::heater::warming
+                on entry: "_n_cooking__heating__heater__warming = _n_cooking__heating__heater__warming
+                  + 1\nsend('_tick_cooking__heating__heater__warming_t1', n=_n_cooking__heating__heater__warming,
+                  delay=0.4, _sysmlc_tick=('cooking::heating::heater::warming', '_n_cooking__heating__heater__warming'))"
+                transitions:
+                - event: _tick_cooking__heating__heater__warming_t1
+                  guard: event.n == _n_cooking__heating__heater__warming
+                  target: cooking::heating::heater::done
+                  priority: high
+              - name: cooking::heating::heater::done
+                type: final
+                on entry: 
+                  _sysmlc_quake_completions.add('cooking::heating::heater')
+            - name: cooking::heating::turntable
+              initial: cooking::heating::turntable::rotating
+              states:
+              - name: cooking::heating::turntable::rotating
+                on entry: "_n_cooking__heating__turntable__rotating = _n_cooking__heating__turntable__rotating
+                  + 1\nsend('_tick_cooking__heating__turntable__rotating_t1', n=_n_cooking__heating__turntable__rotating,
+                  delay=0.6, _sysmlc_tick=('cooking::heating::turntable::rotating',
+                  '_n_cooking__heating__turntable__rotating'))"
+                transitions:
+                - event: _tick_cooking__heating__turntable__rotating_t1
+                  guard: event.n == _n_cooking__heating__turntable__rotating
+                  target: cooking::heating::turntable::done
+                  priority: high
+              - name: cooking::heating::turntable::done
+                type: final
+                on entry: 
+                  _sysmlc_quake_completions.add('cooking::heating::turntable')
+          - name: cooking::paused
+            transitions:
+            - event: ResumeCmd
+              target: cooking::heating
+              priority: high
+          - name: cooking::done
+            type: final
+            on entry: _sysmlc_quake_completions.add('cooking')
+  - name: tb
+    definition: MicrowaveTester
+    behavior: Microwave::MicrowaveTest
+    statechart:
+      name: MicrowaveTest
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nverdict = 0\n_n_starting
+        = 0\n_n_cookingWait = 0\n_a_fail = 0"
+      root state:
+        name: MicrowaveTest
+        initial: starting
+        contract:
+        - always: '(verdict == 0) # sysmlc.constraint_id=0'
+        states:
+        - name: starting
+          on entry: "_n_starting = _n_starting + 1\nsend('_tick_starting_t1', n=_n_starting,
+            delay=0.1, _sysmlc_tick=('starting', '_n_starting'))"
+          transitions:
+          - event: _tick_starting_t1
+            guard: event.n == _n_starting
+            target: cookingWait
+            action: _sysmlc_route("StartCmd", "commPort")
+            priority: high
+        - name: cookingWait
+          on entry: "_n_cookingWait = _n_cookingWait + 1\nsend('_tick_cookingWait_t1',
+            n=_n_cookingWait, delay=5.0, _sysmlc_tick=('cookingWait', '_n_cookingWait'))"
+          transitions:
+          - event: Finished
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: done
+            priority: 2
+          - event: _tick_cookingWait_t1
+            guard: event.n == _n_cookingWait
+            target: fail
+            priority: high
+        - name: fail
+          on entry: "verdict = 1\n_a_fail = 1 if (True) else 0"
+          transitions:
+          - guard: _a_fail == 1
+            target: done
+        - name: done
+          type: final
+  routes:
+  - source: plant
+    source_port: commPort
+    signal: Finished
+    target: tb
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: StartCmd
+    target: plant
+    target_port: commPort

@@ -1,0 +1,186 @@
+target C {
+  fast: true,
+  files: ["vendingMachineSystem_types.h"],
+}
+
+preamble {=
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include "vendingMachineSystem_types.h"
+  typedef enum { SYSMLC_CLOSED, SYSMLC_OPEN, SYSMLC_HOLDING } sysmlc_slot_t;
+  typedef struct { sysmlc_slot_t slot; int key; tag_t tag; sysmlc_payload_t value; } sysmlc_pending_t;
+  typedef enum { SYSMLC_IDLE, SYSMLC_ANCESTOR, SYSMLC_SELECTED } sysmlc_selection_state_t;
+  typedef struct { sysmlc_selection_state_t state; int key; sysmlc_payload_t value; } sysmlc_selection_t;
+  typedef enum { SYSMLC_DECLINED, SYSMLC_HELD, SYSMLC_ACCEPTED } sysmlc_outcome_t;
+  typedef struct { sysmlc_outcome_t outcome; tag_t tag; } sysmlc_consumption_t;
+  typedef struct { bool active; tag_t tag; sysmlc_payload_t value; } sysmlc_wait_t;
+=}
+
+reactor VendingMachine {
+  input Coin: vending_machine_coin_t
+  input Selection: vending_machine_selection_t
+  output current_state: string
+  output Dispensed: vending_machine_dispensed_t
+  state credit: int32_t = {= 0 =}
+  state price: int32_t = {= 3 =}
+  state chosen: vending_machine_product_t = {= VENDING_MACHINE_PRODUCT_WATER =}
+  reaction(startup) {=
+    if (!(self->credit >= 0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"VendingMachine\",\"check_id\":0,\"scope\":\"\",\"name\":\"creditNonNegative\",\"behavior\":\"VendingMachine::VendingMachineBehavior\"}");
+      exit(1);
+    }
+  =}
+  initial mode idle {
+    reaction(reset, startup) -> current_state {=
+      LF_PRINT_DEBUG("%s", "entered VendingMachine.idle");
+      lf_set(current_state, ("idle"));
+    =}
+    reaction(Coin) -> reset(idle), reset(paid) {=
+      if (self->credit + Coin->value.value < self->price) {
+        LF_PRINT_DEBUG("%s", "exited VendingMachine.idle");
+        self->credit = self->credit + Coin->value.value;
+        if (!(self->credit >= 0)) {
+          fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"VendingMachine\",\"check_id\":0,\"scope\":\"\",\"name\":\"creditNonNegative\",\"behavior\":\"VendingMachine::VendingMachineBehavior\"}");
+          exit(1);
+        }
+        lf_set_mode(idle);
+      } else if (self->credit + Coin->value.value >= self->price) {
+        LF_PRINT_DEBUG("%s", "exited VendingMachine.idle");
+        self->credit = self->credit + Coin->value.value;
+        if (!(self->credit >= 0)) {
+          fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"VendingMachine\",\"check_id\":0,\"scope\":\"\",\"name\":\"creditNonNegative\",\"behavior\":\"VendingMachine::VendingMachineBehavior\"}");
+          exit(1);
+        }
+        lf_set_mode(paid);
+      }
+    =}
+  }
+  mode paid {
+    reaction(reset, startup) -> current_state {=
+      LF_PRINT_DEBUG("%s", "entered VendingMachine.paid");
+      lf_set(current_state, ("paid"));
+    =}
+    reaction(Selection) -> reset(idle), Dispensed {=
+      LF_PRINT_DEBUG("%s", "exited VendingMachine.paid");
+      self->chosen = Selection->value.product;
+      self->credit = self->credit - self->price;
+      if (!(self->credit >= 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"VendingMachine\",\"check_id\":0,\"scope\":\"\",\"name\":\"creditNonNegative\",\"behavior\":\"VendingMachine::VendingMachineBehavior\"}");
+        exit(1);
+      }
+      if (Dispensed->is_present) {
+        lf_print_error_and_exit("%s", "multiple modeled events on LF port Dispensed at the same tag; event coalescing is not supported");
+      }
+      lf_set(Dispensed, ((vending_machine_dispensed_t){ .product = self->chosen, .change = self->credit }));
+      lf_set_mode(idle);
+    =}
+  }
+}
+
+reactor VendingMachineTester {
+  input Dispensed: vending_machine_dispensed_t
+  output current_state: string
+  output Coin: vending_machine_coin_t
+  output Selection: vending_machine_selection_t
+  state verdict: int32_t = {= 0 =}
+  state dispenseWait_fired: bool = {= false =}
+  reaction(startup) {=
+    if (!(self->verdict == 0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"VendingMachineTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"VendingMachine::VendingMachineTest\"}");
+      exit(1);
+    }
+  =}
+  initial mode starting {
+    timer t_starting(100 msec)
+    reaction(reset, startup) -> current_state {=
+      LF_PRINT_DEBUG("%s", "entered VendingMachineTester.starting");
+      lf_set(current_state, ("starting"));
+    =}
+    reaction(t_starting) -> reset(coin1Wait) {=
+      LF_PRINT_DEBUG("%s", "exited VendingMachineTester.starting");
+      lf_set_mode(coin1Wait);
+    =}
+  }
+  mode coin1Wait {
+    timer t_coin1Wait(100 msec)
+    reaction(reset, startup) -> current_state, Coin {=
+      LF_PRINT_DEBUG("%s", "entered VendingMachineTester.coin1Wait");
+      lf_set(current_state, ("coin1Wait"));
+      if (Coin->is_present) {
+        lf_print_error_and_exit("%s", "multiple modeled events on LF port Coin at the same tag; event coalescing is not supported");
+      }
+      lf_set(Coin, ((vending_machine_coin_t){ .value = 2 }));
+    =}
+    reaction(t_coin1Wait) -> reset(coin2Wait) {=
+      LF_PRINT_DEBUG("%s", "exited VendingMachineTester.coin1Wait");
+      lf_set_mode(coin2Wait);
+    =}
+  }
+  mode coin2Wait {
+    timer t_coin2Wait(100 msec)
+    reaction(reset, startup) -> current_state, Coin {=
+      LF_PRINT_DEBUG("%s", "entered VendingMachineTester.coin2Wait");
+      lf_set(current_state, ("coin2Wait"));
+      if (Coin->is_present) {
+        lf_print_error_and_exit("%s", "multiple modeled events on LF port Coin at the same tag; event coalescing is not supported");
+      }
+      lf_set(Coin, ((vending_machine_coin_t){ .value = 2 }));
+    =}
+    reaction(t_coin2Wait) -> reset(dispenseWait) {=
+      LF_PRINT_DEBUG("%s", "exited VendingMachineTester.coin2Wait");
+      lf_set_mode(dispenseWait);
+    =}
+  }
+  mode dispenseWait {
+    timer t_dispenseWait(5 sec)
+    reaction(reset, startup) -> current_state, Selection {=
+      LF_PRINT_DEBUG("%s", "entered VendingMachineTester.dispenseWait");
+      lf_set(current_state, ("dispenseWait"));
+      if (Selection->is_present) {
+        lf_print_error_and_exit("%s", "multiple modeled events on LF port Selection at the same tag; event coalescing is not supported");
+      }
+      lf_set(Selection, ((vending_machine_selection_t){ .product = VENDING_MACHINE_PRODUCT_COLA }));
+      self->dispenseWait_fired = false;
+    =}
+    reaction(Dispensed) -> reset(done) {=
+      if (!self->dispenseWait_fired) {
+        LF_PRINT_DEBUG("%s", "exited VendingMachineTester.dispenseWait");
+        lf_set_mode(done);
+        self->dispenseWait_fired = true;
+      }
+    =}
+    reaction(t_dispenseWait) -> reset(fail) {=
+      if (!self->dispenseWait_fired) {
+        LF_PRINT_DEBUG("%s", "exited VendingMachineTester.dispenseWait");
+        lf_set_mode(fail);
+        self->dispenseWait_fired = true;
+      }
+    =}
+  }
+  mode fail {
+    reaction(reset, startup) -> current_state, reset(done) {=
+      LF_PRINT_DEBUG("%s", "entered VendingMachineTester.fail");
+      lf_set(current_state, ("fail"));
+      self->verdict = 1;
+      if (!(self->verdict == 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"VendingMachineTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"VendingMachine::VendingMachineTest\"}");
+        exit(1);
+      }
+      LF_PRINT_DEBUG("%s", "exited VendingMachineTester.fail");
+      lf_set_mode(done);
+    =}
+  }
+  mode done {
+    reaction(reset, startup) -> current_state {=
+      lf_set(current_state, ("done"));
+    =}
+  }
+}
+
+main reactor {
+  plant = new VendingMachine()
+  tb = new VendingMachineTester()
+  plant.Dispensed -> tb.Dispensed
+  tb.Coin -> plant.Coin
+  tb.Selection -> plant.Selection
+}

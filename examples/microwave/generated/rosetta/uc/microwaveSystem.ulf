@@ -1,0 +1,566 @@
+preamble {=
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include "microwaveSystem_types.h"
+  typedef enum { SYSMLC_CLOSED, SYSMLC_OPEN, SYSMLC_HOLDING } sysmlc_slot_t;
+  typedef struct { sysmlc_slot_t slot; int key; tag_t tag; sysmlc_payload_t value; } sysmlc_pending_t;
+  typedef enum { SYSMLC_IDLE, SYSMLC_ANCESTOR, SYSMLC_SELECTED } sysmlc_selection_state_t;
+  typedef struct { sysmlc_selection_state_t state; int key; sysmlc_payload_t value; } sysmlc_selection_t;
+  typedef enum { SYSMLC_DECLINED, SYSMLC_HELD, SYSMLC_ACCEPTED } sysmlc_outcome_t;
+  typedef struct { sysmlc_outcome_t outcome; tag_t tag; } sysmlc_consumption_t;
+  typedef struct { bool active; tag_t tag; sysmlc_payload_t value; } sysmlc_wait_t;
+=}
+
+reactor Microwave_cooking_heating_heater {
+  input _entry_order: bool
+  input _exit: bool
+  output completed: bool
+  output current_state: {= const char* =}
+  output _busy: tag_t
+  output _settled: bool
+  output _exited: bool
+  reset state _active: int = {= 0 =}
+  reset state _exit_requested: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  initial mode warming {
+    timer t_warming(400 msec)
+    reaction(startup) _entry_order -> current_state, _busy, _settled {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Microwave.warming");
+        lf_set(current_state, ("cooking.heating.heater.warming"));
+        self->_active = 3;
+        self->_exit_requested = false;
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(reset) _entry_order -> current_state, _busy, _settled {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Microwave.warming");
+        lf_set(current_state, ("cooking.heating.heater.warming"));
+        self->_active = 3;
+        self->_exit_requested = false;
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(t_warming) -> reset(done), _exited, _busy {=
+      LF_DEBUG(ENV, "%s", "exited Microwave.warming");
+      lf_set_mode(done);
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+      lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, env->scheduler->current_tag(env->scheduler)) > 0 ? _busy->value : env->scheduler->current_tag(env->scheduler)));
+    =}
+  }
+  mode done {
+    reaction(reset) _entry_order -> current_state, completed, _busy, _settled {=
+      lf_set(current_state, ("cooking.heating.heater.done"));
+      lf_set(completed, (true));
+      self->_active = 0;
+      lf_set(_settled, (true));
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self->_exit_requested = true;
+    if (self->_active == 3) {
+      LF_DEBUG(ENV, "%s", "exited Microwave.warming");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 0) {
+      lf_set(_exited, (true));
+      self->_exit_requested = false;
+    }
+  =}
+}
+
+reactor Microwave_cooking_heating_turntable {
+  input _entry_order: bool
+  input _exit: bool
+  output completed: bool
+  output current_state: {= const char* =}
+  output _busy: tag_t
+  output _settled: bool
+  output _exited: bool
+  reset state _active: int = {= 0 =}
+  reset state _exit_requested: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  initial mode rotating {
+    timer t_rotating(600 msec)
+    reaction(startup) _entry_order -> current_state, _busy, _settled {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Microwave.rotating");
+        lf_set(current_state, ("cooking.heating.turntable.rotating"));
+        self->_active = 4;
+        self->_exit_requested = false;
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(reset) _entry_order -> current_state, _busy, _settled {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Microwave.rotating");
+        lf_set(current_state, ("cooking.heating.turntable.rotating"));
+        self->_active = 4;
+        self->_exit_requested = false;
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(t_rotating) -> reset(done), _exited, _busy {=
+      LF_DEBUG(ENV, "%s", "exited Microwave.rotating");
+      lf_set_mode(done);
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+      lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, env->scheduler->current_tag(env->scheduler)) > 0 ? _busy->value : env->scheduler->current_tag(env->scheduler)));
+    =}
+  }
+  mode done {
+    reaction(reset) _entry_order -> current_state, completed, _busy, _settled {=
+      lf_set(current_state, ("cooking.heating.turntable.done"));
+      lf_set(completed, (true));
+      self->_active = 0;
+      lf_set(_settled, (true));
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self->_exit_requested = true;
+    if (self->_active == 4) {
+      LF_DEBUG(ENV, "%s", "exited Microwave.rotating");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 0) {
+      lf_set(_exited, (true));
+      self->_exit_requested = false;
+    }
+  =}
+}
+
+reactor Microwave_cooking {
+  input PauseCmd: bool
+  input ResumeCmd: bool
+  input _entry_order: bool
+  input _exit: bool
+  output completed: bool
+  output current_state: {= const char* =}
+  output _busy: tag_t
+  output _settled: bool
+  output _exited: bool
+  reset state heating_heater_done: bool = {= false =}
+  reset state heating_turntable_done: bool = {= false =}
+  reset state _heating_c_heater_busy: bool = {= false =}
+  reset state _heating_c_turntable_busy: bool = {= false =}
+  reset state _heating_pending: sysmlc_pending_t = {= (sysmlc_pending_t){ 0 } =}
+  reset state _heating_sel: sysmlc_selection_t = {= (sysmlc_selection_t){ 0 } =}
+  reset state _active: int = {= 0 =}
+  reset state _exit_requested: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  mode paused {
+    reaction(reset) _entry_order -> current_state, _busy, _settled {=
+      LF_DEBUG(ENV, "%s", "entered Microwave.paused");
+      lf_set(current_state, ("cooking.paused"));
+      self->_active = 5;
+      self->_exit_requested = false;
+      lf_set(_settled, (true));
+    =}
+    reaction(ResumeCmd) -> reset(heating), _exited, _busy {=
+      LF_DEBUG(ENV, "%s", "exited Microwave.paused");
+      lf_set_mode(heating);
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+      lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, env->scheduler->current_tag(env->scheduler)) > 0 ? _busy->value : env->scheduler->current_tag(env->scheduler)));
+    =}
+  }
+  mode done {
+    reaction(reset) _entry_order -> current_state, completed, _busy, _settled {=
+      lf_set(current_state, ("cooking.done"));
+      lf_set(completed, (true));
+      self->_active = 0;
+      lf_set(_settled, (true));
+    =}
+  }
+  initial mode heating {
+    c_heater = new Microwave_cooking_heating_heater()
+    c_turntable = new Microwave_cooking_heating_turntable()
+    reaction(startup) _entry_order -> current_state, c_heater._entry_order, c_turntable._entry_order {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Microwave.heating");
+        lf_set(current_state, ("cooking.heating"));
+        self->_active = 2;
+        self->_exit_requested = false;
+        self->heating_heater_done = false;
+        self->heating_turntable_done = false;
+        self->_heating_sel.state = SYSMLC_IDLE;
+        self->_heating_c_heater_busy = true;
+        self->_heating_c_turntable_busy = true;
+        self->_heating_pending.slot = SYSMLC_OPEN;
+      }
+    =}
+    reaction(reset) _entry_order -> current_state, c_heater._entry_order, c_turntable._entry_order {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Microwave.heating");
+        lf_set(current_state, ("cooking.heating"));
+        self->_active = 2;
+        self->_exit_requested = false;
+        self->heating_heater_done = false;
+        self->heating_turntable_done = false;
+        self->_heating_sel.state = SYSMLC_IDLE;
+        self->_heating_c_heater_busy = true;
+        self->_heating_c_turntable_busy = true;
+        self->_heating_pending.slot = SYSMLC_OPEN;
+      }
+    =}
+    reaction(PauseCmd) c_heater._busy, c_turntable._busy -> c_heater._exit, reset(paused), _busy {=
+      tag_t _tag = env->scheduler->current_tag(env->scheduler);
+      if ((self->_heating_c_heater_busy || self->_heating_c_turntable_busy) || lf_is_present(c_heater._busy) || lf_is_present(c_turntable._busy)) {
+        if (self->_heating_pending.slot == SYSMLC_HOLDING) {
+          throw("Microwave::MicrowaveBehavior: signal PauseCmd arrived at state cooking.heating while an earlier event is retained until its substates settle; overlapping retained events are not supported");
+        }
+        self->_heating_pending = (sysmlc_pending_t){ .slot = SYSMLC_HOLDING, .key = 2, .tag = _tag };
+      } else {
+        self->_heating_sel = (sysmlc_selection_t){ .state = SYSMLC_SELECTED, .key = 0 };
+        lf_set(c_heater._exit, (true));
+        lf_set_mode(paused);
+        self->_active = 1;
+        self->_heating_pending.slot = SYSMLC_CLOSED;
+        lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, env->scheduler->current_tag(env->scheduler)) > 0 ? _busy->value : env->scheduler->current_tag(env->scheduler)));
+      }
+    =}
+    reaction(c_heater.current_state) -> current_state {=
+      lf_set(current_state, (c_heater.current_state->value));
+    =}
+    reaction(c_turntable.current_state) -> current_state {=
+      lf_set(current_state, (c_turntable.current_state->value));
+    =}
+    reaction(c_heater.completed, c_turntable.completed) -> reset(done), _exited, _busy {=
+      if (lf_is_present(c_heater.completed)) {
+        self->heating_heater_done = true;
+      }
+      if (lf_is_present(c_turntable.completed)) {
+        self->heating_turntable_done = true;
+      }
+      if (self->heating_heater_done && self->heating_turntable_done) {
+        LF_DEBUG(ENV, "%s", "exited Microwave.heating");
+        lf_set_mode(done);
+        self->_active = 0;
+        if (self->_exit_requested) {
+          lf_set(_exited, (true));
+          self->_exit_requested = false;
+        }
+        self->_heating_pending.slot = SYSMLC_CLOSED;
+        lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, NEVER_TAG) > 0 ? _busy->value : NEVER_TAG));
+      }
+    =}
+    reaction(c_heater._busy, c_turntable._busy, c_heater._settled, c_turntable._settled) -> c_heater._exit, reset(paused), _busy, _settled {=
+      if (lf_is_present(c_heater._busy)) {
+        self->_heating_c_heater_busy = true;
+      } else if (lf_is_present(c_heater._settled)) {
+        self->_heating_c_heater_busy = false;
+      }
+      if (lf_is_present(c_turntable._busy)) {
+        self->_heating_c_turntable_busy = true;
+      } else if (lf_is_present(c_turntable._settled)) {
+        self->_heating_c_turntable_busy = false;
+      }
+      tag_t _newest = NEVER_TAG;
+      if (lf_is_present(c_heater._busy) && lf_tag_compare(c_heater._busy->value, _newest) > 0) {
+        _newest = c_heater._busy->value;
+      }
+      if (lf_is_present(c_turntable._busy) && lf_tag_compare(c_turntable._busy->value, _newest) > 0) {
+        _newest = c_turntable._busy->value;
+      }
+      if (self->_heating_pending.slot == SYSMLC_HOLDING && lf_tag_compare(_newest, self->_heating_pending.tag) > 0) {
+        throw("Microwave::MicrowaveBehavior: a substate of cooking.heating accepted an event that arrived after an event retained for cooking.heating; reordering overlapping events is not supported");
+      }
+      if (!(self->_heating_c_heater_busy || self->_heating_c_turntable_busy) && self->_heating_pending.slot == SYSMLC_HOLDING) {
+        int _key = self->_heating_pending.key;
+        tag_t _tag = self->_heating_pending.tag;
+        sysmlc_payload_t _payload = self->_heating_pending.value;
+        self->_heating_pending.slot = SYSMLC_OPEN;
+        if (_key == 2) {
+          self->_heating_sel = (sysmlc_selection_t){ .state = SYSMLC_SELECTED, .key = 0 };
+          lf_set(c_heater._exit, (true));
+          lf_set_mode(paused);
+          self->_active = 1;
+          self->_heating_pending.slot = SYSMLC_CLOSED;
+          lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, _tag) > 0 ? _busy->value : _tag));
+        }
+      }
+      if ((self->_heating_c_heater_busy || self->_heating_c_turntable_busy)) {
+        lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, _newest) > 0 ? _busy->value : _newest));
+      } else if (self->_heating_pending.slot != SYSMLC_CLOSED) {
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(_exit) -> c_heater._exit, _exited {=
+      self->_exit_requested = true;
+      if (self->_active == 2) {
+        self->_heating_sel = (sysmlc_selection_t){ .state = SYSMLC_ANCESTOR };
+        self->_active = 1;
+        lf_set(c_heater._exit, (true));
+      } else if (self->_active == 0) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    =}
+    reaction(c_heater._exited) -> c_turntable._exit {=
+      if (self->_heating_sel.state != SYSMLC_IDLE) {
+        if (!self->heating_heater_done) {
+        }
+        lf_set(c_turntable._exit, (true));
+      }
+    =}
+    reaction(c_turntable._exited) -> _exited {=
+      if (self->_heating_sel.state != SYSMLC_IDLE) {
+        if (!self->heating_turntable_done) {
+        }
+        if (self->_heating_sel.state == SYSMLC_SELECTED) {
+          int _key = self->_heating_sel.key;
+          sysmlc_payload_t _payload = self->_heating_sel.value;
+          if (_key == 0) {
+            LF_DEBUG(ENV, "%s", "exited Microwave.heating");
+          }
+        } else {
+          LF_DEBUG(ENV, "%s", "exited Microwave.heating");
+        }
+        self->_heating_sel.state = SYSMLC_IDLE;
+        self->_active = 0;
+        if (self->_exit_requested) {
+          lf_set(_exited, (true));
+          self->_exit_requested = false;
+        }
+      }
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self->_exit_requested = true;
+    if (self->_active == 5) {
+      LF_DEBUG(ENV, "%s", "exited Microwave.paused");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 0) {
+      lf_set(_exited, (true));
+      self->_exit_requested = false;
+    }
+  =}
+}
+
+reactor Microwave {
+  input StartCmd: bool
+  input DoorOpen: bool
+  input PauseCmd: bool
+  input ResumeCmd: bool
+  output current_state: {= const char* =}
+  output Finished: bool
+  state _cooking_c_cooking_busy: bool = {= false =}
+  state _cooking_pending: sysmlc_pending_t = {= (sysmlc_pending_t){ 0 } =}
+  state _cooking_sel: sysmlc_selection_t = {= (sysmlc_selection_t){ 0 } =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  initial mode idle {
+    reaction(startup) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Microwave.idle");
+        lf_set(current_state, ("idle"));
+      }
+    =}
+    reaction(reset) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered Microwave.idle");
+        lf_set(current_state, ("idle"));
+      }
+    =}
+    reaction(StartCmd) -> reset(cooking) {=
+      LF_DEBUG(ENV, "%s", "exited Microwave.idle");
+      lf_set_mode(cooking);
+    =}
+  }
+  mode cooking {
+    c_cooking = new Microwave_cooking()
+    PauseCmd -> c_cooking.PauseCmd
+    ResumeCmd -> c_cooking.ResumeCmd
+    reaction(reset) -> current_state, c_cooking._entry_order {=
+      LF_DEBUG(ENV, "%s", "entered Microwave.cooking");
+      lf_set(current_state, ("cooking"));
+      self->_cooking_sel.state = SYSMLC_IDLE;
+      self->_cooking_c_cooking_busy = true;
+      self->_cooking_pending.slot = SYSMLC_OPEN;
+    =}
+    reaction(DoorOpen) c_cooking._busy -> c_cooking._exit, reset(idle) {=
+      tag_t _tag = env->scheduler->current_tag(env->scheduler);
+      if ((self->_cooking_c_cooking_busy) || lf_is_present(c_cooking._busy)) {
+        if (self->_cooking_pending.slot == SYSMLC_HOLDING) {
+          throw("Microwave::MicrowaveBehavior: signal DoorOpen arrived at state cooking while an earlier event is retained until its substates settle; overlapping retained events are not supported");
+        }
+        self->_cooking_pending = (sysmlc_pending_t){ .slot = SYSMLC_HOLDING, .key = 2, .tag = _tag };
+      } else {
+        self->_cooking_sel = (sysmlc_selection_t){ .state = SYSMLC_SELECTED, .key = 0 };
+        lf_set(c_cooking._exit, (true));
+        lf_set_mode(idle);
+        self->_cooking_pending.slot = SYSMLC_CLOSED;
+      }
+    =}
+    reaction(c_cooking.current_state) -> current_state {=
+      lf_set(current_state, (c_cooking.current_state->value));
+    =}
+    reaction(c_cooking.completed) -> reset(idle), Finished {=
+      LF_DEBUG(ENV, "%s", "exited Microwave.cooking");
+      if (lf_is_present(Finished)) {
+        throw("multiple modeled events on LF port Finished at the same tag; event coalescing is not supported");
+      }
+      lf_set(Finished, (true));
+      lf_set_mode(idle);
+      self->_cooking_pending.slot = SYSMLC_CLOSED;
+    =}
+    reaction(c_cooking._busy, c_cooking._settled) -> c_cooking._exit, reset(idle) {=
+      if (lf_is_present(c_cooking._busy)) {
+        self->_cooking_c_cooking_busy = true;
+      } else if (lf_is_present(c_cooking._settled)) {
+        self->_cooking_c_cooking_busy = false;
+      }
+      tag_t _newest = NEVER_TAG;
+      if (lf_is_present(c_cooking._busy) && lf_tag_compare(c_cooking._busy->value, _newest) > 0) {
+        _newest = c_cooking._busy->value;
+      }
+      if (self->_cooking_pending.slot == SYSMLC_HOLDING && lf_tag_compare(_newest, self->_cooking_pending.tag) > 0) {
+        throw("Microwave::MicrowaveBehavior: a substate of cooking accepted an event that arrived after an event retained for cooking; reordering overlapping events is not supported");
+      }
+      if (!(self->_cooking_c_cooking_busy) && self->_cooking_pending.slot == SYSMLC_HOLDING) {
+        int _key = self->_cooking_pending.key;
+        tag_t _tag = self->_cooking_pending.tag;
+        sysmlc_payload_t _payload = self->_cooking_pending.value;
+        self->_cooking_pending.slot = SYSMLC_OPEN;
+        if (_key == 2) {
+          self->_cooking_sel = (sysmlc_selection_t){ .state = SYSMLC_SELECTED, .key = 0 };
+          lf_set(c_cooking._exit, (true));
+          lf_set_mode(idle);
+          self->_cooking_pending.slot = SYSMLC_CLOSED;
+        }
+      }
+    =}
+    reaction(c_cooking._exited) {=
+      if (self->_cooking_sel.state != SYSMLC_IDLE) {
+        if (self->_cooking_sel.state == SYSMLC_SELECTED) {
+          int _key = self->_cooking_sel.key;
+          sysmlc_payload_t _payload = self->_cooking_sel.value;
+          if (_key == 0) {
+            LF_DEBUG(ENV, "%s", "exited Microwave.cooking");
+          }
+        } else {
+          LF_DEBUG(ENV, "%s", "exited Microwave.cooking");
+        }
+        self->_cooking_sel.state = SYSMLC_IDLE;
+      }
+    =}
+  }
+}
+
+reactor MicrowaveTester {
+  input Finished: bool
+  output current_state: {= const char* =}
+  output StartCmd: bool
+  state verdict: int32_t = {= 0 =}
+  state cookingWait_fired: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  reaction(startup) {=
+    if (!(self->verdict == 0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MicrowaveTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"Microwave::MicrowaveTest\"}");
+      exit(1);
+    }
+  =}
+  initial mode starting {
+    timer t_starting(100 msec)
+    reaction(startup) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MicrowaveTester.starting");
+        lf_set(current_state, ("starting"));
+      }
+    =}
+    reaction(reset) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MicrowaveTester.starting");
+        lf_set(current_state, ("starting"));
+      }
+    =}
+    reaction(t_starting) -> reset(cookingWait), StartCmd {=
+      LF_DEBUG(ENV, "%s", "exited MicrowaveTester.starting");
+      if (lf_is_present(StartCmd)) {
+        throw("multiple modeled events on LF port StartCmd at the same tag; event coalescing is not supported");
+      }
+      lf_set(StartCmd, (true));
+      lf_set_mode(cookingWait);
+    =}
+  }
+  mode cookingWait {
+    timer t_cookingWait(5 sec)
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered MicrowaveTester.cookingWait");
+      lf_set(current_state, ("cookingWait"));
+      self->cookingWait_fired = false;
+    =}
+    reaction(Finished) -> reset(done) {=
+      if (!self->cookingWait_fired) {
+        LF_DEBUG(ENV, "%s", "exited MicrowaveTester.cookingWait");
+        lf_set_mode(done);
+        self->cookingWait_fired = true;
+      }
+    =}
+    reaction(t_cookingWait) -> reset(fail) {=
+      if (!self->cookingWait_fired) {
+        LF_DEBUG(ENV, "%s", "exited MicrowaveTester.cookingWait");
+        lf_set_mode(fail);
+        self->cookingWait_fired = true;
+      }
+    =}
+  }
+  mode fail {
+    reaction(reset) -> current_state, reset(done) {=
+      LF_DEBUG(ENV, "%s", "entered MicrowaveTester.fail");
+      lf_set(current_state, ("fail"));
+      self->verdict = 1;
+      if (!(self->verdict == 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MicrowaveTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"Microwave::MicrowaveTest\"}");
+        exit(1);
+      }
+      LF_DEBUG(ENV, "%s", "exited MicrowaveTester.fail");
+      lf_set_mode(done);
+    =}
+  }
+  mode done {
+    reaction(reset) -> current_state {=
+      lf_set(current_state, ("done"));
+    =}
+  }
+}
+
+@platform("native")
+@fast(true)
+@logging("ERROR")
+main reactor {
+  plant = new Microwave()
+  tb = new MicrowaveTester()
+  plant.Finished -> tb.Finished
+  tb.StartCmd -> plant.StartCmd
+}

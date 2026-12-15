@@ -1,0 +1,99 @@
+target C {
+  fast: true,
+  timeout: 20500 msec,
+  files: ["thermostatSystem_types.h"],
+}
+
+preamble {=
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include "thermostatSystem_types.h"
+  typedef enum { SYSMLC_CLOSED, SYSMLC_OPEN, SYSMLC_HOLDING } sysmlc_slot_t;
+  typedef struct { sysmlc_slot_t slot; int key; tag_t tag; sysmlc_payload_t value; } sysmlc_pending_t;
+  typedef enum { SYSMLC_IDLE, SYSMLC_ANCESTOR, SYSMLC_SELECTED } sysmlc_selection_state_t;
+  typedef struct { sysmlc_selection_state_t state; int key; sysmlc_payload_t value; } sysmlc_selection_t;
+  typedef enum { SYSMLC_DECLINED, SYSMLC_HELD, SYSMLC_ACCEPTED } sysmlc_outcome_t;
+  typedef struct { sysmlc_outcome_t outcome; tag_t tag; } sysmlc_consumption_t;
+  typedef struct { bool active; tag_t tag; sysmlc_payload_t value; } sysmlc_wait_t;
+=}
+
+reactor Thermostat(setpoint: double = {= 21.0 =}, hysteresis: double = {= 0.5 =}) {
+  output current_state: string
+  state temperature: double = {= 18.0 =}
+  state heating_fired: bool = {= false =}
+  state _t_heating_due: instant_t = {= NEVER =}
+  state idle_fired: bool = {= false =}
+  state _t_idle_due: instant_t = {= NEVER =}
+  reaction(startup) {=
+    if (!(self->temperature >= 5.0 && self->temperature <= 40.0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"Thermostat\",\"check_id\":0,\"scope\":\"\",\"name\":\"tempBand\",\"behavior\":\"Thermostat::ThermostatBehavior\"}");
+      exit(1);
+    }
+    if (!(self->setpoint > 5.0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"Thermostat\",\"check_id\":1,\"scope\":\"\",\"name\":\"setpointPositive\",\"behavior\":\"Thermostat::ThermostatBehavior\"}");
+      exit(1);
+    }
+  =}
+  initial mode heating {
+    timer t_heating(1 sec)
+    reaction(reset, startup) -> current_state, reset(idle) {=
+      LF_PRINT_DEBUG("%s", "entered Thermostat.heating");
+      lf_set(current_state, ("heating"));
+      self->_t_heating_due = lf_time_logical_elapsed() + 1000000000;
+      self->heating_fired = false;
+      if (self->temperature >= self->setpoint + self->hysteresis) {
+        LF_PRINT_DEBUG("%s", "exited Thermostat.heating");
+        lf_set_mode(idle);
+        self->heating_fired = true;
+      }
+    =}
+    reaction(t_heating) -> reset(heating) {=
+      if (!self->heating_fired) {
+        if (lf_time_logical_elapsed() == self->_t_heating_due) {
+          self->_t_heating_due = NEVER;
+          LF_PRINT_DEBUG("%s", "exited Thermostat.heating");
+          self->temperature = self->temperature + 0.8;
+          if (!(self->temperature >= 5.0 && self->temperature <= 40.0)) {
+            fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"Thermostat\",\"check_id\":0,\"scope\":\"\",\"name\":\"tempBand\",\"behavior\":\"Thermostat::ThermostatBehavior\"}");
+            exit(1);
+          }
+          lf_set_mode(heating);
+          self->heating_fired = true;
+        }
+      }
+    =}
+  }
+  mode idle {
+    timer t_idle(1 sec)
+    reaction(reset, startup) -> current_state, reset(heating) {=
+      LF_PRINT_DEBUG("%s", "entered Thermostat.idle");
+      lf_set(current_state, ("idle"));
+      self->_t_idle_due = lf_time_logical_elapsed() + 1000000000;
+      self->idle_fired = false;
+      if (self->temperature <= self->setpoint - self->hysteresis) {
+        LF_PRINT_DEBUG("%s", "exited Thermostat.idle");
+        lf_set_mode(heating);
+        self->idle_fired = true;
+      }
+    =}
+    reaction(t_idle) -> reset(idle) {=
+      if (!self->idle_fired) {
+        if (lf_time_logical_elapsed() == self->_t_idle_due) {
+          self->_t_idle_due = NEVER;
+          LF_PRINT_DEBUG("%s", "exited Thermostat.idle");
+          self->temperature = self->temperature - 0.3;
+          if (!(self->temperature >= 5.0 && self->temperature <= 40.0)) {
+            fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"Thermostat\",\"check_id\":0,\"scope\":\"\",\"name\":\"tempBand\",\"behavior\":\"Thermostat::ThermostatBehavior\"}");
+            exit(1);
+          }
+          lf_set_mode(idle);
+          self->idle_fired = true;
+        }
+      }
+    =}
+  }
+}
+
+main reactor {
+  plant = new Thermostat()
+}

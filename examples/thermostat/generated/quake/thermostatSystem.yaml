@@ -1,0 +1,47 @@
+quake_system:
+  version: 1
+  name: thermostatSystem
+  instances:
+  - name: plant
+    definition: Thermostat
+    behavior: Thermostat::ThermostatBehavior
+    statechart:
+      name: ThermostatBehavior
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nsetpoint = 21.0\n\
+        hysteresis = 0.5\ntemperature = 18.0\n_n_heating = 0\n_n_idle = 0\n_a_heating
+        = 0\n_a_idle = 0"
+      root state:
+        name: ThermostatBehavior
+        initial: heating
+        contract:
+        - always: '(temperature >= 5.0 and temperature <= 40.0) # sysmlc.constraint_id=0'
+        - always: '(setpoint > 5.0) # sysmlc.constraint_id=1'
+        states:
+        - name: heating
+          on entry: "_n_heating = _n_heating + 1\nsend('_tick_heating_t1', n=_n_heating,
+            delay=1.0, _sysmlc_tick=('heating', '_n_heating'))\n_a_heating = 1 if
+            (temperature >= setpoint + hysteresis) else 0"
+          transitions:
+          - event: _tick_heating_t1
+            guard: event.n == _n_heating
+            target: heating
+            action: temperature = temperature + 0.8
+            priority: high
+          - guard: _a_heating == 1
+            target: idle
+        - name: idle
+          on entry: "_n_idle = _n_idle + 1\nsend('_tick_idle_t1', n=_n_idle, delay=1.0,
+            _sysmlc_tick=('idle', '_n_idle'))\n_a_idle = 1 if (temperature <= setpoint
+            - hysteresis) else 0"
+          transitions:
+          - event: _tick_idle_t1
+            guard: event.n == _n_idle
+            target: idle
+            action: temperature = temperature - 0.3
+            priority: high
+          - guard: _a_idle == 1
+            target: heating
+  routes: []

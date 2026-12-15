@@ -1,0 +1,111 @@
+quake_system:
+  version: 1
+  name: stopwatchSystem
+  instances:
+  - name: plant
+    definition: Stopwatch
+    behavior: Stopwatch::StopwatchBehavior
+    statechart:
+      name: StopwatchBehavior
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nelapsed = 0\n_n_running
+        = 0"
+      root state:
+        name: StopwatchBehavior
+        initial: stopped
+        states:
+        - name: stopped
+          transitions:
+          - event: StartCmd
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: running
+            priority: 2
+          - event: ResetCmd
+            target: stopped
+            action: elapsed = 0
+            priority: high
+        - name: running
+          on entry: "_n_running = _n_running + 1\nsend('_tick_running_t1', n=_n_running,
+            delay=1.0, _sysmlc_tick=('running', '_n_running'))"
+          transitions:
+          - event: _tick_running_t1
+            guard: event.n == _n_running
+            target: running
+            action: elapsed = elapsed + 1
+            priority: 2
+          - event: StopCmd
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: stopped
+            action: _sysmlc_route("Stopped", "commPort")
+            priority: high
+  - name: tb
+    definition: StopwatchTester
+    behavior: Stopwatch::StopwatchTest
+    statechart:
+      name: StopwatchTest
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nverdict = 0\n_n_starting
+        = 0\n_n_runningWait = 0\n_n_stopWait = 0\n_a_fail = 0"
+      root state:
+        name: StopwatchTest
+        initial: starting
+        contract:
+        - always: '(verdict == 0) # sysmlc.constraint_id=0'
+        states:
+        - name: starting
+          on entry: "_n_starting = _n_starting + 1\nsend('_tick_starting_t1', n=_n_starting,
+            delay=0.1, _sysmlc_tick=('starting', '_n_starting'))"
+          transitions:
+          - event: _tick_starting_t1
+            guard: event.n == _n_starting
+            target: runningWait
+            action: _sysmlc_route("StartCmd", "commPort")
+            priority: high
+        - name: runningWait
+          on entry: "_n_runningWait = _n_runningWait + 1\nsend('_tick_runningWait_t1',
+            n=_n_runningWait, delay=3.4, _sysmlc_tick=('runningWait', '_n_runningWait'))"
+          transitions:
+          - event: _tick_runningWait_t1
+            guard: event.n == _n_runningWait
+            target: stopWait
+            priority: high
+        - name: stopWait
+          on entry: "_sysmlc_route(\"StopCmd\", \"commPort\")\n_n_stopWait = _n_stopWait
+            + 1\nsend('_tick_stopWait_t1', n=_n_stopWait, delay=10.0, _sysmlc_tick=('stopWait',
+            '_n_stopWait'))"
+          transitions:
+          - event: Stopped
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: done
+            priority: 2
+          - event: _tick_stopWait_t1
+            guard: event.n == _n_stopWait
+            target: fail
+            priority: high
+        - name: fail
+          on entry: "verdict = 1\n_a_fail = 1 if (True) else 0"
+          transitions:
+          - guard: _a_fail == 1
+            target: done
+        - name: done
+          type: final
+  routes:
+  - source: plant
+    source_port: commPort
+    signal: Stopped
+    target: tb
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: StartCmd
+    target: plant
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: StopCmd
+    target: plant
+    target_port: commPort

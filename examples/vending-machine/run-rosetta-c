@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Vending machine on C: Rosetta turns the SysML model into LF, lfc builds it, and it runs.
+set -eo pipefail
+cd "$(dirname "$0")"
+
+# 1. SysML -> LF with Rosetta. Rosetta needs a Syside licence key; without one,
+#    the LF already in generated/rosetta/c is used.
+if [ -n "$SYSIDE_LICENSE_KEY" ]; then
+    uv run --locked sysmlc rosetta build model --target c --fast -o generated/rosetta/c \
+        2> generated/rosetta/c/rosetta.log || { cat generated/rosetta/c/rosetta.log; exit 1; }
+else
+    echo "SYSIDE_LICENSE_KEY is not set: using the LF already in generated/rosetta/c"
+fi
+
+# 2. LF -> C program with lfc. Its output goes to a log, shown only if it fails.
+lfc --logging=debug -o generated/rosetta/c generated/rosetta/c/vendingMachineSystem.lf \
+    > generated/rosetta/c/lfc.log 2>&1 || { cat generated/rosetta/c/lfc.log; exit 1; }
+
+# 3. Run it. The exit status is the result of the test inside the model (0 = passed).
+# C prints the state changes as debug messages, among many others: keep only those lines.
+generated/rosetta/c/bin/vendingMachineSystem 2>&1 | grep -E "DEBUG: (entered|exited) |violated"

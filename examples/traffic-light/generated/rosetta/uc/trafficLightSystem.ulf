@@ -1,0 +1,186 @@
+preamble {=
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include "trafficLightSystem_types.h"
+  typedef enum { SYSMLC_CLOSED, SYSMLC_OPEN, SYSMLC_HOLDING } sysmlc_slot_t;
+  typedef struct { sysmlc_slot_t slot; int key; tag_t tag; sysmlc_payload_t value; } sysmlc_pending_t;
+  typedef enum { SYSMLC_IDLE, SYSMLC_ANCESTOR, SYSMLC_SELECTED } sysmlc_selection_state_t;
+  typedef struct { sysmlc_selection_state_t state; int key; sysmlc_payload_t value; } sysmlc_selection_t;
+  typedef enum { SYSMLC_DECLINED, SYSMLC_HELD, SYSMLC_ACCEPTED } sysmlc_outcome_t;
+  typedef struct { sysmlc_outcome_t outcome; tag_t tag; } sysmlc_consumption_t;
+  typedef struct { bool active; tag_t tag; sysmlc_payload_t value; } sysmlc_wait_t;
+=}
+
+reactor TrafficLight {
+  input PedestrianRequest: bool
+  output current_state: {= const char* =}
+  output WalkOn: bool
+  state color: traffic_light_light_color_t = {= TRAFFIC_LIGHT_LIGHT_COLOR_RED =}
+  state requested: bool = {= false =}
+  state showGreen_fired: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  initial mode showRed {
+    timer t_showRed(4 sec)
+    reaction(startup) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered TrafficLight.showRed");
+        lf_set(current_state, ("showRed"));
+        self->color = TRAFFIC_LIGHT_LIGHT_COLOR_RED;
+        self->requested = false;
+      }
+    =}
+    reaction(reset) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered TrafficLight.showRed");
+        lf_set(current_state, ("showRed"));
+        self->color = TRAFFIC_LIGHT_LIGHT_COLOR_RED;
+        self->requested = false;
+      }
+    =}
+    reaction(t_showRed) -> reset(showGreen) {=
+      LF_DEBUG(ENV, "%s", "exited TrafficLight.showRed");
+      lf_set_mode(showGreen);
+    =}
+  }
+  mode showGreen {
+    timer t_showGreen(6 sec)
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered TrafficLight.showGreen");
+      lf_set(current_state, ("showGreen"));
+      self->color = TRAFFIC_LIGHT_LIGHT_COLOR_GREEN;
+      self->showGreen_fired = false;
+    =}
+    reaction(PedestrianRequest) -> reset(walkRequest) {=
+      if (!self->showGreen_fired) {
+        LF_DEBUG(ENV, "%s", "exited TrafficLight.showGreen");
+        self->requested = true;
+        lf_set_mode(walkRequest);
+        self->showGreen_fired = true;
+      }
+    =}
+    reaction(t_showGreen) -> reset(showYellow) {=
+      if (!self->showGreen_fired) {
+        LF_DEBUG(ENV, "%s", "exited TrafficLight.showGreen");
+        lf_set_mode(showYellow);
+        self->showGreen_fired = true;
+      }
+    =}
+  }
+  mode walkRequest {
+    reaction(reset) -> current_state, reset(showYellow), WalkOn {=
+      LF_DEBUG(ENV, "%s", "entered TrafficLight.walkRequest");
+      lf_set(current_state, ("walkRequest"));
+      LF_DEBUG(ENV, "%s", "exited TrafficLight.walkRequest");
+      if (lf_is_present(WalkOn)) {
+        throw("multiple modeled events on LF port WalkOn at the same tag; event coalescing is not supported");
+      }
+      lf_set(WalkOn, (true));
+      lf_set_mode(showYellow);
+    =}
+  }
+  mode showYellow {
+    timer t_showYellow(2 sec)
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered TrafficLight.showYellow");
+      lf_set(current_state, ("showYellow"));
+      self->color = TRAFFIC_LIGHT_LIGHT_COLOR_YELLOW;
+    =}
+    reaction(t_showYellow) -> reset(showRed) {=
+      LF_DEBUG(ENV, "%s", "exited TrafficLight.showYellow");
+      lf_set_mode(showRed);
+    =}
+  }
+}
+
+reactor TrafficLightTester {
+  input WalkOn: bool
+  output current_state: {= const char* =}
+  output PedestrianRequest: bool
+  state verdict: int32_t = {= 0 =}
+  state walkWait_fired: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  reaction(startup) {=
+    if (!(self->verdict == 0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"TrafficLightTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"TrafficLight::TrafficLightTest\"}");
+      exit(1);
+    }
+  =}
+  initial mode waitGreen {
+    timer t_waitGreen(5 sec)
+    reaction(startup) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered TrafficLightTester.waitGreen");
+        lf_set(current_state, ("waitGreen"));
+      }
+    =}
+    reaction(reset) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered TrafficLightTester.waitGreen");
+        lf_set(current_state, ("waitGreen"));
+      }
+    =}
+    reaction(t_waitGreen) -> reset(walkWait) {=
+      LF_DEBUG(ENV, "%s", "exited TrafficLightTester.waitGreen");
+      lf_set_mode(walkWait);
+    =}
+  }
+  mode walkWait {
+    timer t_walkWait(15 sec)
+    reaction(reset) -> current_state, PedestrianRequest {=
+      LF_DEBUG(ENV, "%s", "entered TrafficLightTester.walkWait");
+      lf_set(current_state, ("walkWait"));
+      if (lf_is_present(PedestrianRequest)) {
+        throw("multiple modeled events on LF port PedestrianRequest at the same tag; event coalescing is not supported");
+      }
+      lf_set(PedestrianRequest, (true));
+      self->walkWait_fired = false;
+    =}
+    reaction(WalkOn) -> reset(done) {=
+      if (!self->walkWait_fired) {
+        LF_DEBUG(ENV, "%s", "exited TrafficLightTester.walkWait");
+        lf_set_mode(done);
+        self->walkWait_fired = true;
+      }
+    =}
+    reaction(t_walkWait) -> reset(fail) {=
+      if (!self->walkWait_fired) {
+        LF_DEBUG(ENV, "%s", "exited TrafficLightTester.walkWait");
+        lf_set_mode(fail);
+        self->walkWait_fired = true;
+      }
+    =}
+  }
+  mode fail {
+    reaction(reset) -> current_state, reset(done) {=
+      LF_DEBUG(ENV, "%s", "entered TrafficLightTester.fail");
+      lf_set(current_state, ("fail"));
+      self->verdict = 1;
+      if (!(self->verdict == 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"TrafficLightTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"TrafficLight::TrafficLightTest\"}");
+        exit(1);
+      }
+      LF_DEBUG(ENV, "%s", "exited TrafficLightTester.fail");
+      lf_set_mode(done);
+    =}
+  }
+  mode done {
+    reaction(reset) -> current_state {=
+      lf_set(current_state, ("done"));
+    =}
+  }
+}
+
+@platform("native")
+@fast(true)
+@timeout(21 sec)
+@logging("ERROR")
+main reactor {
+  plant = new TrafficLight()
+  tb = new TrafficLightTester()
+  plant.WalkOn -> tb.WalkOn
+  tb.PedestrianRequest -> plant.PedestrianRequest
+}

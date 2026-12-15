@@ -1,0 +1,13 @@
+@startuml
+title VendingMachineBehavior
+state "VendingMachineBehavior" as VendingMachineBehavior {
+  [*] --> idle
+  state "idle" as idle {
+    idle --> idle : 2:Coin [getattr(event, '_sysmlc_via', 'commPort') == 'commPort' and (credit + _sysmlc_payload_of(event).value < price)] / credit = credit + _sysmlc_payload_of(event).value
+    idle --> paid : 1:Coin [getattr(event, '_sysmlc_via', 'commPort') == 'commPort' and (credit + _sysmlc_payload_of(event).value >= price)] / credit = credit + _sysmlc_payload_of(event).value
+  }
+  state "paid" as paid {
+    paid --> idle : 1:Selection [getattr(event, '_sysmlc_via', 'commPort') == 'commPort'] / chosen = _sysmlc_payload_of(event).product; credit = credit - price; _sysmlc_route("Dispensed", "commPort", _sysmlc_payload=_sysmlc_new_Dispensed(product=chosen, change=credit))
+  }
+}
+@enduml

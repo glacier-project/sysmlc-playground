@@ -1,0 +1,16 @@
+@startuml
+title ThermostatBehavior
+state "ThermostatBehavior" as ThermostatBehavior {
+  [*] --> heating
+  state "heating" as heating {
+    heating : **entry** / _n_heating = _n_heating + 1; send('_tick_heating_t1', n=_n_heating, delay=1.0, _sysmlc_tick=('heating', '_n_heating')); _a_heating = 1 if (temperature >= setpoint + hysteresis) else 0
+    heating --> heating : 1:_tick_heating_t1 [event.n == _n_heating] / temperature = temperature + 0.8
+    heating --> idle : [_a_heating == 1]
+  }
+  state "idle" as idle {
+    idle : **entry** / _n_idle = _n_idle + 1; send('_tick_idle_t1', n=_n_idle, delay=1.0, _sysmlc_tick=('idle', '_n_idle')); _a_idle = 1 if (temperature <= setpoint - hysteresis) else 0
+    idle --> idle : 1:_tick_idle_t1 [event.n == _n_idle] / temperature = temperature - 0.3
+    idle --> heating : [_a_idle == 1]
+  }
+}
+@enduml
