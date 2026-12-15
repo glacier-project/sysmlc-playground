@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Simulate the level crossing using Quake.
+set -eo pipefail
+cd "$(dirname "$0")"
+
+# 1. Regenerate the connected system when a Syside key is available.
+if [ -n "$SYSIDE_LICENSE_KEY" ]; then
+    uv run --locked sysmlc quake build model -e LevelCrossing::levelCrossingSystem -o generated/quake
+else
+    echo "SYSIDE_LICENSE_KEY is not set: using the existing YAML in generated/quake"
+fi
+
+# 2. Run the generated system.
+uv run --locked quake-run generated/quake/levelCrossingSystem.yaml

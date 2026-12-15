@@ -1,0 +1,19 @@
+@startuml
+title BatchReactorTest
+state "BatchReactorTest" as BatchReactorTest {
+  [*] --> starting
+  state "starting" as starting {
+    starting : **entry** / _n_starting = _n_starting + 1; send('_tick_starting_t1', n=_n_starting, delay=0.2, _sysmlc_tick=('starting', '_n_starting'))
+    starting --> batchWait : 1:_tick_starting_t1 [event.n == _n_starting] / _sysmlc_route("StartRecipe", "commPort")
+  }
+  state "batchWait" as batchWait {
+    batchWait : **entry** / _n_batchWait = _n_batchWait + 1; send('_tick_batchWait_t1', n=_n_batchWait, delay=30.0, _sysmlc_tick=('batchWait', '_n_batchWait'))
+    batchWait --> fail : 1:_tick_batchWait_t1 [event.n == _n_batchWait]
+  }
+  state "fail" as fail {
+    fail : **entry** / verdict = 1; _a_fail = 1 if (True) else 0
+  }
+  batchWait --> [*] : 2:BatchDone [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  fail --> [*] : [_a_fail == 1]
+}
+@enduml

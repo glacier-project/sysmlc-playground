@@ -1,0 +1,23 @@
+@startuml
+title LevelCrossingTest
+state "LevelCrossingTest" as LevelCrossingTest {
+  [*] --> sendApproach
+  state "sendApproach" as sendApproach {
+    sendApproach : **entry** / _n_sendApproach = _n_sendApproach + 1; send('_tick_sendApproach_t1', n=_n_sendApproach, delay=0.3, _sysmlc_tick=('sendApproach', '_n_sendApproach'))
+    sendApproach --> sendPassed : 1:_tick_sendApproach_t1 [event.n == _n_sendApproach] / _sysmlc_route("TrainApproaching", "commPort")
+  }
+  state "sendPassed" as sendPassed {
+    sendPassed : **entry** / _n_sendPassed = _n_sendPassed + 1; send('_tick_sendPassed_t1', n=_n_sendPassed, delay=3.7, _sysmlc_tick=('sendPassed', '_n_sendPassed'))
+    sendPassed --> reopenWait : 1:_tick_sendPassed_t1 [event.n == _n_sendPassed] / _sysmlc_route("TrainPassed", "commPort")
+  }
+  state "reopenWait" as reopenWait {
+    reopenWait : **entry** / _n_reopenWait = _n_reopenWait + 1; send('_tick_reopenWait_t1', n=_n_reopenWait, delay=10.0, _sysmlc_tick=('reopenWait', '_n_reopenWait'))
+    reopenWait --> fail : 1:_tick_reopenWait_t1 [event.n == _n_reopenWait]
+  }
+  state "fail" as fail {
+    fail : **entry** / verdict = 1; _a_fail = 1 if (True) else 0
+  }
+  reopenWait --> [*] : 2:Reopened [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  fail --> [*] : [_a_fail == 1]
+}
+@enduml

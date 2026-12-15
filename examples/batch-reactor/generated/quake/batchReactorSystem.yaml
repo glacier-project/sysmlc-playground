@@ -1,0 +1,228 @@
+quake_system:
+  version: 1
+  name: batchReactorSystem
+  instances:
+  - name: plant
+    definition: BatchReactor
+    behavior: BatchReactor::BatchReactorBehavior
+    statechart:
+      name: BatchReactorBehavior
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {\"reacting\": [\"\
+        reacting::agitation\", \"reacting::ventWatch\"]}, \"version\": 2}\nif not
+        locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nfrom BatchReactor_batchReactorSystem_types
+        import BatchDone\nfrom BatchReactor_batchReactorSystem_types import BatchDone
+        as _sysmlc_new_BatchDone\ndef _sysmlc_payload_of(event):\n    from types import
+        SimpleNamespace\n    if '_sysmlc_payload' in event.data:\n        return event.data['_sysmlc_payload']\n\
+        \    return SimpleNamespace(**event.data)\ntankCapacity = 100.0\ntargetLevel
+        = 60.0\ntargetTemp = 85.0\nbatchTarget = 2\ninflowRate = 20.0\nheatRate =
+        12.0\ncoolRate = 15.0\ndrainRate = 30.0\nsampleTime = 1.0\nlevel = 0.0\ntemperature
+        = 20.0\nbatches = 0\nvented = 0\n_n_filling = 0\n_n_heating = 0\n_n_venting
+        = 0\n_n_cooling = 0\n_n_draining = 0\n_n_reacting__agitation__stirring = 0\n\
+        _n_reacting__agitation__settling = 0\n_n_reacting__ventWatch__watching = 0\n\
+        _a_filling = 0\n_a_heating = 0\n_a_cooling = 0\n_a_draining = 0\n_a_reacting__ventWatch__overpressure
+        = 0"
+      root state:
+        name: BatchReactorBehavior
+        initial: idle
+        contract:
+        - always: '(level >= 0.0 and level <= tankCapacity) # sysmlc.constraint_id=0'
+        - always: '(temperature >= 0.0 and temperature <= 150.0) # sysmlc.constraint_id=1'
+        - always: '(batches >= 0 and vented >= 0) # sysmlc.constraint_id=2'
+        states:
+        - name: idle
+          transitions:
+          - event: StartRecipe
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: filling
+            priority: high
+        - name: filling
+          on entry: "_n_filling = _n_filling + 1\nsend('_tick_filling_t1', n=_n_filling,
+            delay=sampleTime, _sysmlc_tick=('filling', '_n_filling'))\n_a_filling
+            = 1 if (level >= targetLevel) else 0"
+          transitions:
+          - event: _tick_filling_t1
+            guard: event.n == _n_filling
+            target: filling
+            action: level = min(level + inflowRate, tankCapacity)
+            priority: 2
+          - guard: _a_filling == 1
+            target: heating
+          - event: Abort
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: draining
+            priority: high
+        - name: heating
+          on entry: "_n_heating = _n_heating + 1\nsend('_tick_heating_t1', n=_n_heating,
+            delay=sampleTime, _sysmlc_tick=('heating', '_n_heating'))\n_a_heating
+            = 1 if (temperature >= targetTemp) else 0"
+          transitions:
+          - event: _tick_heating_t1
+            guard: event.n == _n_heating
+            target: heating
+            action: temperature = min(temperature + heatRate, 150.0)
+            priority: 2
+          - guard: _a_heating == 1
+            target: reacting
+          - event: Abort
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: draining
+            priority: high
+        - name: reacting
+          transitions:
+          - guard: "'reacting' in _sysmlc_quake_completions"
+            target: cooling
+          - event: Abort
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: venting
+            priority: high
+          parallel states:
+          - name: reacting::agitation
+            initial: reacting::agitation::stirring
+            states:
+            - name: reacting::agitation::stirring
+              on entry: "_n_reacting__agitation__stirring = _n_reacting__agitation__stirring
+                + 1\nsend('_tick_reacting__agitation__stirring_t1', n=_n_reacting__agitation__stirring,
+                delay=1.5, _sysmlc_tick=('reacting::agitation::stirring', '_n_reacting__agitation__stirring'))"
+              transitions:
+              - event: _tick_reacting__agitation__stirring_t1
+                guard: event.n == _n_reacting__agitation__stirring
+                target: reacting::agitation::settling
+                priority: high
+            - name: reacting::agitation::settling
+              on entry: "_n_reacting__agitation__settling = _n_reacting__agitation__settling
+                + 1\nsend('_tick_reacting__agitation__settling_t1', n=_n_reacting__agitation__settling,
+                delay=1.0, _sysmlc_tick=('reacting::agitation::settling', '_n_reacting__agitation__settling'))"
+              transitions:
+              - event: _tick_reacting__agitation__settling_t1
+                guard: event.n == _n_reacting__agitation__settling
+                target: reacting::agitation::done
+                priority: high
+            - name: reacting::agitation::done
+              type: final
+              on entry: _sysmlc_quake_completions.add('reacting::agitation')
+          - name: reacting::ventWatch
+            initial: reacting::ventWatch::watching
+            states:
+            - name: reacting::ventWatch::watching
+              on entry: "_n_reacting__ventWatch__watching = _n_reacting__ventWatch__watching
+                + 1\nsend('_tick_reacting__ventWatch__watching_t1', n=_n_reacting__ventWatch__watching,
+                delay=3.0, _sysmlc_tick=('reacting::ventWatch::watching', '_n_reacting__ventWatch__watching'))"
+              transitions:
+              - event: PressureReading
+                guard: _sysmlc_payload_of(event).bar >= 9.0
+                target: reacting::ventWatch::overpressure
+                priority: 2
+              - event: _tick_reacting__ventWatch__watching_t1
+                guard: event.n == _n_reacting__ventWatch__watching
+                target: reacting::ventWatch::done
+                priority: high
+            - name: reacting::ventWatch::overpressure
+              on entry: _a_reacting__ventWatch__overpressure = 1 if (True) else 
+                0
+              transitions:
+              - guard: _a_reacting__ventWatch__overpressure == 1
+                target: venting
+            - name: reacting::ventWatch::done
+              type: final
+              on entry: _sysmlc_quake_completions.add('reacting::ventWatch')
+        - name: venting
+          on entry: "_n_venting = _n_venting + 1\nsend('_tick_venting_t1', n=_n_venting,
+            delay=1.5, _sysmlc_tick=('venting', '_n_venting'))"
+          transitions:
+          - event: _tick_venting_t1
+            guard: event.n == _n_venting
+            target: cooling
+            action: "vented = vented + 1\ntemperature = temperature - 10.0"
+            priority: high
+        - name: cooling
+          on entry: "_n_cooling = _n_cooling + 1\nsend('_tick_cooling_t1', n=_n_cooling,
+            delay=sampleTime, _sysmlc_tick=('cooling', '_n_cooling'))\n_a_cooling
+            = 1 if (temperature <= 40.0) else 0"
+          transitions:
+          - event: _tick_cooling_t1
+            guard: event.n == _n_cooling
+            target: cooling
+            action: temperature = max(temperature - coolRate, 20.0)
+            priority: high
+          - guard: _a_cooling == 1
+            target: draining
+        - name: draining
+          on entry: "_n_draining = _n_draining + 1\nsend('_tick_draining_t1', n=_n_draining,
+            delay=sampleTime, _sysmlc_tick=('draining', '_n_draining'))\n_a_draining
+            = 1 if (level <= 0.0 and batches + 1 >= batchTarget) else 2 if (level
+            <= 0.0 and batches + 1 < batchTarget) else 0"
+          transitions:
+          - event: _tick_draining_t1
+            guard: event.n == _n_draining
+            target: draining
+            action: level = max(level - drainRate, 0.0)
+            priority: high
+          - guard: _a_draining == 1
+            target: done
+            action: "batches = batches + 1\n_sysmlc_route(\"BatchDone\", \"commPort\"\
+              , _sysmlc_payload=_sysmlc_new_BatchDone(count=batches))"
+            priority: high
+          - guard: _a_draining == 2
+            target: filling
+            action: "batches = batches + 1\n_sysmlc_route(\"BatchDone\", \"commPort\"\
+              , _sysmlc_payload=_sysmlc_new_BatchDone(count=batches))"
+        - name: done
+          type: final
+  - name: tb
+    definition: BatchReactorTester
+    behavior: BatchReactor::BatchReactorTest
+    statechart:
+      name: BatchReactorTest
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nfrom BatchReactor_batchReactorSystem_types
+        import BatchDone\nverdict = 0\n_n_starting = 0\n_n_batchWait = 0\n_a_fail
+        = 0"
+      root state:
+        name: BatchReactorTest
+        initial: starting
+        contract:
+        - always: '(verdict == 0) # sysmlc.constraint_id=0'
+        states:
+        - name: starting
+          on entry: "_n_starting = _n_starting + 1\nsend('_tick_starting_t1', n=_n_starting,
+            delay=0.2, _sysmlc_tick=('starting', '_n_starting'))"
+          transitions:
+          - event: _tick_starting_t1
+            guard: event.n == _n_starting
+            target: batchWait
+            action: _sysmlc_route("StartRecipe", "commPort")
+            priority: high
+        - name: batchWait
+          on entry: "_n_batchWait = _n_batchWait + 1\nsend('_tick_batchWait_t1', n=_n_batchWait,
+            delay=30.0, _sysmlc_tick=('batchWait', '_n_batchWait'))"
+          transitions:
+          - event: BatchDone
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: done
+            priority: 2
+          - event: _tick_batchWait_t1
+            guard: event.n == _n_batchWait
+            target: fail
+            priority: high
+        - name: fail
+          on entry: "verdict = 1\n_a_fail = 1 if (True) else 0"
+          transitions:
+          - guard: _a_fail == 1
+            target: done
+        - name: done
+          type: final
+  routes:
+  - source: plant
+    source_port: commPort
+    signal: BatchDone
+    target: tb
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: StartRecipe
+    target: plant
+    target_port: commPort

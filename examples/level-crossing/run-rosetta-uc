@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Level crossing on reactor-uc: Rosetta turns the SysML model into LF, CMake builds it, and it runs.
+# Needs REACTOR_UC_PATH (see the reactor-uc revision in the root README).
+set -eo pipefail
+cd "$(dirname "$0")"
+
+# 1. SysML -> LF with Rosetta. Rosetta needs a Syside licence key; without one,
+#    the LF already in generated/rosetta/uc is used.
+if [ -n "$SYSIDE_LICENSE_KEY" ]; then
+    uv run --locked sysmlc rosetta build model --target uc --fast -o generated/rosetta/uc \
+        2> generated/rosetta/uc/rosetta.log || { cat generated/rosetta/uc/rosetta.log; exit 1; }
+else
+    echo "SYSIDE_LICENSE_KEY is not set: using the LF already in generated/rosetta/uc"
+fi
+
+# 2. LF -> C program with reactor-uc and CMake. The output goes to a log, shown only if it fails.
+(cmake -S generated/rosetta/uc -B generated/rosetta/uc/build -DCMAKE_C_FLAGS=-DLF_LOG_LEVEL_ENV=5 && cmake --build generated/rosetta/uc/build) \
+    > generated/rosetta/uc/build.log 2>&1 || { cat generated/rosetta/uc/build.log; exit 1; }
+
+# 3. Run it. The exit status is the result of the test inside the model (0 = passed).
+# C prints the state changes as debug messages, among many others: keep only those lines.
+generated/rosetta/uc/bin/levelCrossingSystem 2>&1 | grep -E "entered|exited|violated"

@@ -1,0 +1,23 @@
+@startuml
+title MillingWorkcellTest
+state "MillingWorkcellTest" as MillingWorkcellTest {
+  [*] --> powerWait
+  state "powerWait" as powerWait {
+    powerWait : **entry** / _n_powerWait = _n_powerWait + 1; send('_tick_powerWait_t1', n=_n_powerWait, delay=0.1, _sysmlc_tick=('powerWait', '_n_powerWait'))
+    powerWait --> startWait : 1:_tick_powerWait_t1 [event.n == _n_powerWait] / _sysmlc_route("PowerOn", "commPort")
+  }
+  state "startWait" as startWait {
+    startWait : **entry** / _n_startWait = _n_startWait + 1; send('_tick_startWait_t1', n=_n_startWait, delay=1.1, _sysmlc_tick=('startWait', '_n_startWait'))
+    startWait --> batchWait : 1:_tick_startWait_t1 [event.n == _n_startWait] / _sysmlc_route("StartBatch", "commPort")
+  }
+  state "batchWait" as batchWait {
+    batchWait : **entry** / _n_batchWait = _n_batchWait + 1; send('_tick_batchWait_t1', n=_n_batchWait, delay=20.0, _sysmlc_tick=('batchWait', '_n_batchWait'))
+    batchWait --> fail : 1:_tick_batchWait_t1 [event.n == _n_batchWait]
+  }
+  state "fail" as fail {
+    fail : **entry** / verdict = 1; _a_fail = 1 if (True) else 0
+  }
+  batchWait --> [*] : 2:BatchReport [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  fail --> [*] : [_a_fail == 1]
+}
+@enduml

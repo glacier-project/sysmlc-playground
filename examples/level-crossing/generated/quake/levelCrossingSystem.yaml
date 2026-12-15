@@ -1,0 +1,218 @@
+quake_system:
+  version: 1
+  name: levelCrossingSystem
+  instances:
+  - name: plant
+    definition: LevelCrossing
+    behavior: LevelCrossing::LevelCrossingBehavior
+    statechart:
+      name: LevelCrossingBehavior
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {\"closed\": [\"closed::bellCycle\"\
+        , \"closed::passage\"]}, \"version\": 2}\nif not locals().get('_sysmlc_quake_runtime',
+        False):\n    raise RuntimeError('This artifact requires '\n              \
+        \         'sysmlc_quake.runtime.Interpreter')\nfrom math import cos as _cos,
+        sin as _sin, tan as _tan\ndef _sysmlc_payload_of(event):\n    from types import
+        SimpleNamespace\n    if '_sysmlc_payload' in event.data:\n        return event.data['_sysmlc_payload']\n\
+        \    return SimpleNamespace(**event.data)\nmaxFaults = 3\ntrainsPassed = 0\n\
+        faults = 0\n_n_securing__warnLights = 0\n_n_securing__bell = 0\n_n_securing__barrierDown
+        = 0\n_n_closed__bellCycle__ringing = 0\n_n_closed__bellCycle__quiet = 0\n\
+        _n_opening__barrierUp = 0\n_n_opening__lightsOff = 0"
+      root state:
+        name: LevelCrossingBehavior
+        initial: open
+        contract:
+        - always: '(trainsPassed >= 0 and faults >= 0 and faults <= maxFaults) # sysmlc.constraint_id=0'
+        states:
+        - name: open
+          transitions:
+          - event: TrainApproaching
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: securing
+            priority: high
+        - name: securing
+          initial: securing::warnLights
+          transitions:
+          - guard: "'securing' in _sysmlc_quake_completions"
+            target: closed
+          states:
+          - name: securing::warnLights
+            on entry: "_n_securing__warnLights = _n_securing__warnLights + 1\nsend('_tick_securing__warnLights_t1',
+              n=_n_securing__warnLights, delay=0.4, _sysmlc_tick=('securing::warnLights',
+              '_n_securing__warnLights'))"
+            transitions:
+            - event: _tick_securing__warnLights_t1
+              guard: event.n == _n_securing__warnLights
+              target: securing::bell
+              priority: high
+          - name: securing::bell
+            on entry: "_n_securing__bell = _n_securing__bell + 1\nsend('_tick_securing__bell_t1',
+              n=_n_securing__bell, delay=0.4, _sysmlc_tick=('securing::bell', '_n_securing__bell'))"
+            transitions:
+            - event: _tick_securing__bell_t1
+              guard: event.n == _n_securing__bell
+              target: securing::barrierDown
+              priority: high
+          - name: securing::barrierDown
+            on entry: "_n_securing__barrierDown = _n_securing__barrierDown + 1\nsend('_tick_securing__barrierDown_t1',
+              n=_n_securing__barrierDown, delay=0.7, _sysmlc_tick=('securing::barrierDown',
+              '_n_securing__barrierDown'))"
+            transitions:
+            - event: BarrierFault
+              guard: _sysmlc_payload_of(event).severity >= 2
+              target: failSafe
+              priority: 2
+            - event: _tick_securing__barrierDown_t1
+              guard: event.n == _n_securing__barrierDown
+              target: securing::done
+              priority: high
+          - name: securing::done
+            type: final
+            on entry: _sysmlc_quake_completions.add('securing')
+        - name: closed
+          transitions:
+          - guard: "'closed' in _sysmlc_quake_completions"
+            target: opening
+          - event: BarrierFault
+            target: failSafe
+            priority: high
+          parallel states:
+          - name: closed::bellCycle
+            initial: closed::bellCycle::ringing
+            states:
+            - name: closed::bellCycle::ringing
+              on entry: "_n_closed__bellCycle__ringing = _n_closed__bellCycle__ringing
+                + 1\nsend('_tick_closed__bellCycle__ringing_t1', n=_n_closed__bellCycle__ringing,
+                delay=1.0, _sysmlc_tick=('closed::bellCycle::ringing', '_n_closed__bellCycle__ringing'))"
+              transitions:
+              - event: _tick_closed__bellCycle__ringing_t1
+                guard: event.n == _n_closed__bellCycle__ringing
+                target: closed::bellCycle::quiet
+                priority: high
+            - name: closed::bellCycle::quiet
+              on entry: "_n_closed__bellCycle__quiet = _n_closed__bellCycle__quiet
+                + 1\nsend('_tick_closed__bellCycle__quiet_t1', n=_n_closed__bellCycle__quiet,
+                delay=0.5, _sysmlc_tick=('closed::bellCycle::quiet', '_n_closed__bellCycle__quiet'))"
+              transitions:
+              - event: _tick_closed__bellCycle__quiet_t1
+                guard: event.n == _n_closed__bellCycle__quiet
+                target: closed::bellCycle::done
+                priority: high
+            - name: closed::bellCycle::done
+              type: final
+              on entry: _sysmlc_quake_completions.add('closed::bellCycle')
+          - name: closed::passage
+            initial: closed::passage::waiting
+            states:
+            - name: closed::passage::waiting
+              transitions:
+              - event: TrainPassed
+                guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+                target: closed::passage::done
+                priority: high
+            - name: closed::passage::done
+              type: final
+              on entry: _sysmlc_quake_completions.add('closed::passage')
+        - name: opening
+          initial: opening::barrierUp
+          transitions:
+          - guard: "'opening' in _sysmlc_quake_completions"
+            target: open
+            action: "trainsPassed = trainsPassed + 1\n_sysmlc_route(\"Reopened\",
+              \"commPort\")"
+          states:
+          - name: opening::barrierUp
+            on entry: "_n_opening__barrierUp = _n_opening__barrierUp + 1\nsend('_tick_opening__barrierUp_t1',
+              n=_n_opening__barrierUp, delay=0.7, _sysmlc_tick=('opening::barrierUp',
+              '_n_opening__barrierUp'))"
+            transitions:
+            - event: _tick_opening__barrierUp_t1
+              guard: event.n == _n_opening__barrierUp
+              target: opening::lightsOff
+              priority: high
+          - name: opening::lightsOff
+            on entry: "_n_opening__lightsOff = _n_opening__lightsOff + 1\nsend('_tick_opening__lightsOff_t1',
+              n=_n_opening__lightsOff, delay=0.4, _sysmlc_tick=('opening::lightsOff',
+              '_n_opening__lightsOff'))"
+            transitions:
+            - event: _tick_opening__lightsOff_t1
+              guard: event.n == _n_opening__lightsOff
+              target: opening::done
+              priority: high
+          - name: opening::done
+            type: final
+            on entry: _sysmlc_quake_completions.add('opening')
+        - name: failSafe
+          on entry: faults = faults + 1
+          transitions:
+          - event: Reset
+            target: open
+            priority: high
+  - name: tb
+    definition: LevelCrossingTester
+    behavior: LevelCrossing::LevelCrossingTest
+    statechart:
+      name: LevelCrossingTest
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nverdict = 0\n_n_sendApproach
+        = 0\n_n_sendPassed = 0\n_n_reopenWait = 0\n_a_fail = 0"
+      root state:
+        name: LevelCrossingTest
+        initial: sendApproach
+        contract:
+        - always: '(verdict == 0) # sysmlc.constraint_id=0'
+        states:
+        - name: sendApproach
+          on entry: "_n_sendApproach = _n_sendApproach + 1\nsend('_tick_sendApproach_t1',
+            n=_n_sendApproach, delay=0.3, _sysmlc_tick=('sendApproach', '_n_sendApproach'))"
+          transitions:
+          - event: _tick_sendApproach_t1
+            guard: event.n == _n_sendApproach
+            target: sendPassed
+            action: _sysmlc_route("TrainApproaching", "commPort")
+            priority: high
+        - name: sendPassed
+          on entry: "_n_sendPassed = _n_sendPassed + 1\nsend('_tick_sendPassed_t1',
+            n=_n_sendPassed, delay=3.7, _sysmlc_tick=('sendPassed', '_n_sendPassed'))"
+          transitions:
+          - event: _tick_sendPassed_t1
+            guard: event.n == _n_sendPassed
+            target: reopenWait
+            action: _sysmlc_route("TrainPassed", "commPort")
+            priority: high
+        - name: reopenWait
+          on entry: "_n_reopenWait = _n_reopenWait + 1\nsend('_tick_reopenWait_t1',
+            n=_n_reopenWait, delay=10.0, _sysmlc_tick=('reopenWait', '_n_reopenWait'))"
+          transitions:
+          - event: Reopened
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: done
+            priority: 2
+          - event: _tick_reopenWait_t1
+            guard: event.n == _n_reopenWait
+            target: fail
+            priority: high
+        - name: fail
+          on entry: "verdict = 1\n_a_fail = 1 if (True) else 0"
+          transitions:
+          - guard: _a_fail == 1
+            target: done
+        - name: done
+          type: final
+  routes:
+  - source: plant
+    source_port: commPort
+    signal: Reopened
+    target: tb
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: TrainApproaching
+    target: plant
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: TrainPassed
+    target: plant
+    target_port: commPort

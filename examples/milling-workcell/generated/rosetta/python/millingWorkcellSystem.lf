@@ -804,7 +804,6 @@ reactor MillingWorkcell(batchSize = {= 4 =}, toolWearLimit = {= 100.0 =}, wearPe
   mode done {
     reaction(reset, startup) -> current_state {=
       current_state.set("done")
-      request_stop()
     =}
   }
   reaction(c_producing._exited) {=
@@ -895,7 +894,6 @@ reactor MillingWorkcellTester {
   mode done {
     reaction(reset, startup) -> current_state {=
       current_state.set("done")
-      request_stop()
     =}
   }
 }

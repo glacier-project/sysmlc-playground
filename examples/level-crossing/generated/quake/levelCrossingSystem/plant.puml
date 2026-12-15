@@ -1,0 +1,64 @@
+@startuml
+title LevelCrossingBehavior
+state "LevelCrossingBehavior" as LevelCrossingBehavior {
+  [*] --> open
+  state "open" as open {
+    open --> securing : 1:TrainApproaching [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "securing" as securing {
+    [*] --> securingwarnLights
+    securing --> closed : ['securing' in _sysmlc_quake_completions]
+    state "securing::warnLights" as securingwarnLights {
+      securingwarnLights : **entry** / _n_securing__warnLights = _n_securing__warnLights + 1; send('_tick_securing__warnLights_t1', n=_n_securing__warnLights, delay=0.4, _sysmlc_tick=('securing::warnLights', '_n_securing__warnLights'))
+      securingwarnLights --> securingbell : 1:_tick_securing__warnLights_t1 [event.n == _n_securing__warnLights]
+    }
+    state "securing::bell" as securingbell {
+      securingbell : **entry** / _n_securing__bell = _n_securing__bell + 1; send('_tick_securing__bell_t1', n=_n_securing__bell, delay=0.4, _sysmlc_tick=('securing::bell', '_n_securing__bell'))
+      securingbell --> securingbarrierDown : 1:_tick_securing__bell_t1 [event.n == _n_securing__bell]
+    }
+    state "securing::barrierDown" as securingbarrierDown {
+      securingbarrierDown : **entry** / _n_securing__barrierDown = _n_securing__barrierDown + 1; send('_tick_securing__barrierDown_t1', n=_n_securing__barrierDown, delay=0.7, _sysmlc_tick=('securing::barrierDown', '_n_securing__barrierDown'))
+      securingbarrierDown --> failSafe : 2:BarrierFault [_sysmlc_payload_of(event).severity >= 2]
+    }
+    securingbarrierDown --> [*] : 1:_tick_securing__barrierDown_t1 [event.n == _n_securing__barrierDown]
+  }
+  state "closed" as closed {
+    closed --> opening : ['closed' in _sysmlc_quake_completions]
+    closed --> failSafe : 1:BarrierFault
+    state "closed::bellCycle" as closedbellCycle {
+      [*] --> closedbellCycleringing
+      state "closed::bellCycle::ringing" as closedbellCycleringing {
+        closedbellCycleringing : **entry** / _n_closed__bellCycle__ringing = _n_closed__bellCycle__ringing + 1; send('_tick_closed__bellCycle__ringing_t1', n=_n_closed__bellCycle__ringing, delay=1.0, _sysmlc_tick=('closed::bellCycle::ringing', '_n_closed__bellCycle__ringing'))
+        closedbellCycleringing --> closedbellCyclequiet : 1:_tick_closed__bellCycle__ringing_t1 [event.n == _n_closed__bellCycle__ringing]
+      }
+      state "closed::bellCycle::quiet" as closedbellCyclequiet {
+        closedbellCyclequiet : **entry** / _n_closed__bellCycle__quiet = _n_closed__bellCycle__quiet + 1; send('_tick_closed__bellCycle__quiet_t1', n=_n_closed__bellCycle__quiet, delay=0.5, _sysmlc_tick=('closed::bellCycle::quiet', '_n_closed__bellCycle__quiet'))
+      }
+      closedbellCyclequiet --> [*] : 1:_tick_closed__bellCycle__quiet_t1 [event.n == _n_closed__bellCycle__quiet]
+    }
+    --
+    state "closed::passage" as closedpassage {
+      [*] --> closedpassagewaiting
+      state "closed::passage::waiting" as closedpassagewaiting {
+      }
+      closedpassagewaiting --> [*] : 1:TrainPassed [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+    }
+  }
+  state "opening" as opening {
+    [*] --> openingbarrierUp
+    opening --> open : ['opening' in _sysmlc_quake_completions] / trainsPassed = trainsPassed + 1; _sysmlc_route("Reopened", "commPort")
+    state "opening::barrierUp" as openingbarrierUp {
+      openingbarrierUp : **entry** / _n_opening__barrierUp = _n_opening__barrierUp + 1; send('_tick_opening__barrierUp_t1', n=_n_opening__barrierUp, delay=0.7, _sysmlc_tick=('opening::barrierUp', '_n_opening__barrierUp'))
+      openingbarrierUp --> openinglightsOff : 1:_tick_opening__barrierUp_t1 [event.n == _n_opening__barrierUp]
+    }
+    state "opening::lightsOff" as openinglightsOff {
+      openinglightsOff : **entry** / _n_opening__lightsOff = _n_opening__lightsOff + 1; send('_tick_opening__lightsOff_t1', n=_n_opening__lightsOff, delay=0.4, _sysmlc_tick=('opening::lightsOff', '_n_opening__lightsOff'))
+    }
+    openinglightsOff --> [*] : 1:_tick_opening__lightsOff_t1 [event.n == _n_opening__lightsOff]
+  }
+  state "failSafe" as failSafe {
+    failSafe : **entry** / faults = faults + 1
+    failSafe --> open : 1:Reset
+  }
+}
+@enduml

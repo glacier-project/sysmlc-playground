@@ -1,0 +1,114 @@
+@startuml
+title MillingWorkcellBehavior
+state "MillingWorkcellBehavior" as MillingWorkcellBehavior {
+  [*] --> cold
+  state "cold" as cold {
+    cold : **entry** / status = "offline"
+    cold --> homing : 1:PowerOn [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "homing" as homing {
+    [*] --> homingaxisX
+    homing --> ready : ['homing' in _sysmlc_quake_completions]
+    state "homing::axisX" as homingaxisX {
+      homingaxisX : **entry** / _n_homing__axisX = _n_homing__axisX + 1; send('_tick_homing__axisX_t1', n=_n_homing__axisX, delay=0.3, _sysmlc_tick=('homing::axisX', '_n_homing__axisX'))
+      homingaxisX --> homingaxisY : 1:_tick_homing__axisX_t1 [event.n == _n_homing__axisX]
+    }
+    state "homing::axisY" as homingaxisY {
+      homingaxisY : **entry** / _n_homing__axisY = _n_homing__axisY + 1; send('_tick_homing__axisY_t1', n=_n_homing__axisY, delay=0.3, _sysmlc_tick=('homing::axisY', '_n_homing__axisY'))
+      homingaxisY --> homingaxisZ : 1:_tick_homing__axisY_t1 [event.n == _n_homing__axisY]
+    }
+    state "homing::axisZ" as homingaxisZ {
+      homingaxisZ : **entry** / _n_homing__axisZ = _n_homing__axisZ + 1; send('_tick_homing__axisZ_t1', n=_n_homing__axisZ, delay=0.3, _sysmlc_tick=('homing::axisZ', '_n_homing__axisZ'))
+    }
+    homingaxisZ --> [*] : 1:_tick_homing__axisZ_t1 [event.n == _n_homing__axisZ]
+  }
+  state "ready" as ready {
+    ready : **entry** / status = "standby"
+    ready --> producing : 3:StartBatch [getattr(event, '_sysmlc_via', 'commPort') == 'commPort' and (toolWear < toolWearLimit * 0.8)] / status = "running"
+    ready --> toolService : 2:StartBatch [getattr(event, '_sysmlc_via', 'commPort') == 'commPort' and (toolWear >= toolWearLimit * 0.8)]
+  }
+  state "producing" as producing {
+    [*] --> producingloadPart
+    producing --> producing : 1:['producing' in _sysmlc_quake_completions and (produced + 1 < batchSize)] / produced = produced + 1; toolWear = toolWear + wearPerPiece
+    producing --> announcing : ['producing' in _sysmlc_quake_completions and (produced + 1 >= batchSize)] / produced = produced + 1; toolWear = toolWear + wearPerPiece; faults = 0
+    producing --> paused : 2:DoorOpened
+    producing --> emergencyStop : 1:EStop
+    state "producing::loadPart" as producingloadPart {
+      producingloadPart : **entry** / _n_producing__loadPart = _n_producing__loadPart + 1; send('_tick_producing__loadPart_t1', n=_n_producing__loadPart, delay=0.5, _sysmlc_tick=('producing::loadPart', '_n_producing__loadPart'))
+      producingloadPart --> producingmachining : 1:_tick_producing__loadPart_t1 [event.n == _n_producing__loadPart]
+    }
+    state "producing::machining" as producingmachining {
+      producingmachining --> producingunloadPart : ['producing::machining' in _sysmlc_quake_completions]
+      state "producing::machining::spindle" as producingmachiningspindle {
+        [*] --> producingmachiningspindlespinUp
+        state "producing::machining::spindle::spinUp" as producingmachiningspindlespinUp {
+          producingmachiningspindlespinUp : **entry** / _n_producing__machining__spindle__spinUp = _n_producing__machining__spindle__spinUp + 1; send('_tick_producing__machining__spindle__spinUp_t1', n=_n_producing__machining__spindle__spinUp, delay=0.2, _sysmlc_tick=('producing::machining::spindle::spinUp', '_n_producing__machining__spindle__spinUp'))
+          producingmachiningspindlespinUp --> producingmachiningspindlecutting : 1:_tick_producing__machining__spindle__spinUp_t1 [event.n == _n_producing__machining__spindle__spinUp]
+        }
+        state "producing::machining::spindle::cutting" as producingmachiningspindlecutting {
+          producingmachiningspindlecutting : **entry** / _n_producing__machining__spindle__cutting = _n_producing__machining__spindle__cutting + 1; send('_tick_producing__machining__spindle__cutting_t1', n=_n_producing__machining__spindle__cutting, delay=1.0, _sysmlc_tick=('producing::machining::spindle::cutting', '_n_producing__machining__spindle__cutting'))
+        }
+        producingmachiningspindlecutting --> [*] : 1:_tick_producing__machining__spindle__cutting_t1 [event.n == _n_producing__machining__spindle__cutting]
+      }
+      --
+      state "producing::machining::coolant" as producingmachiningcoolant {
+        [*] --> producingmachiningcoolantpriming
+        state "producing::machining::coolant::priming" as producingmachiningcoolantpriming {
+          producingmachiningcoolantpriming : **entry** / _n_producing__machining__coolant__priming = _n_producing__machining__coolant__priming + 1; send('_tick_producing__machining__coolant__priming_t1', n=_n_producing__machining__coolant__priming, delay=0.1, _sysmlc_tick=('producing::machining::coolant::priming', '_n_producing__machining__coolant__priming'))
+          producingmachiningcoolantpriming --> producingmachiningcoolantflowing : 1:_tick_producing__machining__coolant__priming_t1 [event.n == _n_producing__machining__coolant__priming]
+        }
+        state "producing::machining::coolant::flowing" as producingmachiningcoolantflowing {
+          producingmachiningcoolantflowing : **entry** / _n_producing__machining__coolant__flowing = _n_producing__machining__coolant__flowing + 1; send('_tick_producing__machining__coolant__flowing_t1', n=_n_producing__machining__coolant__flowing, delay=1.0, _sysmlc_tick=('producing::machining::coolant::flowing', '_n_producing__machining__coolant__flowing'))
+        }
+        producingmachiningcoolantflowing --> [*] : 1:_tick_producing__machining__coolant__flowing_t1 [event.n == _n_producing__machining__coolant__flowing]
+      }
+      --
+      state "producing::machining::monitor" as producingmachiningmonitor {
+        [*] --> producingmachiningmonitorwatching
+        state "producing::machining::monitor::watching" as producingmachiningmonitorwatching {
+          producingmachiningmonitorwatching : **entry** / _n_producing__machining__monitor__watching = _n_producing__machining__monitor__watching + 1; send('_tick_producing__machining__monitor__watching_t1', n=_n_producing__machining__monitor__watching, delay=1.3, _sysmlc_tick=('producing::machining::monitor::watching', '_n_producing__machining__monitor__watching'))
+          producingmachiningmonitorwatching --> producingmachiningmonitortripped : 2:VibrationSpike [_sysmlc_payload_of(event).level >= 4]
+        }
+        state "producing::machining::monitor::tripped" as producingmachiningmonitortripped {
+          producingmachiningmonitortripped : **entry** / _a_producing__machining__monitor__tripped = 1 if (True) else 0
+          producingmachiningmonitortripped --> faultRecovery : [_a_producing__machining__monitor__tripped == 1]
+        }
+        producingmachiningmonitorwatching --> [*] : 1:_tick_producing__machining__monitor__watching_t1 [event.n == _n_producing__machining__monitor__watching]
+      }
+    }
+    state "producing::unloadPart" as producingunloadPart {
+      producingunloadPart : **entry** / _n_producing__unloadPart = _n_producing__unloadPart + 1; send('_tick_producing__unloadPart_t1', n=_n_producing__unloadPart, delay=0.3, _sysmlc_tick=('producing::unloadPart', '_n_producing__unloadPart'))
+    }
+    producingunloadPart --> [*] : 1:_tick_producing__unloadPart_t1 [event.n == _n_producing__unloadPart]
+  }
+  state "paused" as paused {
+    paused --> producing : 2:DoorClosed
+    paused --> emergencyStop : 1:EStop
+  }
+  state "faultRecovery" as faultRecovery {
+    faultRecovery : **entry** / status = "recovering"; faults = faults + 1; _n_faultRecovery = _n_faultRecovery + 1; send('_tick_faultRecovery_t1', n=_n_faultRecovery, delay=retryDelay, _sysmlc_tick=('faultRecovery', '_n_faultRecovery'))
+    faultRecovery --> triage : 1:_tick_faultRecovery_t1 [event.n == _n_faultRecovery]
+  }
+  state "triage" as triage {
+    triage : **entry** / _a_triage = 1 if (faults < maxRetries) else 2 if (faults >= maxRetries) else 0
+    triage --> producing : 1:[_a_triage == 1]
+    triage --> alarmed : [_a_triage == 2]
+  }
+  state "toolService" as toolService {
+    toolService --> ready : 1:ToolChanged / toolWear = 0.0; services = services + 1
+  }
+  state "announcing" as announcing {
+    announcing : **entry** / _a_announcing = 1 if (True) else 0
+    announcing --> ready : [_a_announcing == 1] / _sysmlc_route("BatchReport", "commPort", _sysmlc_payload=_sysmlc_new_BatchReport(pieces=produced, wear=toolWear))
+  }
+  state "emergencyStop" as emergencyStop {
+    emergencyStop : **entry** / status = "failed"
+    emergencyStop --> cold : 1:Reset / faults = 0
+  }
+  state "alarmed" as alarmed {
+    alarmed : **entry** / status = "failed"
+    alarmed --> cold : 1:Reset / faults = 0
+  }
+  ready --> [*] : 1:Shutdown
+}
+@enduml

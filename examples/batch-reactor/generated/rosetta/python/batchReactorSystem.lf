@@ -447,7 +447,6 @@ reactor BatchReactor(tankCapacity = {= 100.0 =}, targetLevel = {= 60.0 =}, targe
   mode done {
     reaction(reset, startup) -> current_state {=
       current_state.set("done")
-      request_stop()
     =}
   }
   reaction(c_agitation._exited) -> c_ventWatch._exit {=
@@ -528,7 +527,6 @@ reactor BatchReactorTester {
   mode done {
     reaction(reset, startup) -> current_state {=
       current_state.set("done")
-      request_stop()
     =}
   }
 }

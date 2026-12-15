@@ -1,0 +1,344 @@
+quake_system:
+  version: 1
+  name: millingWorkcellSystem
+  instances:
+  - name: plant
+    definition: MillingWorkcell
+    behavior: MillingWorkcell::MillingWorkcellBehavior
+    statechart:
+      name: MillingWorkcellBehavior
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {\"producing::machining\"\
+        : [\"producing::machining::spindle\", \"producing::machining::coolant\", \"\
+        producing::machining::monitor\"]}, \"version\": 2}\nif not locals().get('_sysmlc_quake_runtime',
+        False):\n    raise RuntimeError('This artifact requires '\n              \
+        \         'sysmlc_quake.runtime.Interpreter')\nfrom math import cos as _cos,
+        sin as _sin, tan as _tan\nfrom MillingWorkcell_millingWorkcellSystem_types
+        import BatchReport\nfrom MillingWorkcell_millingWorkcellSystem_types import
+        BatchReport as _sysmlc_new_BatchReport\ndef _sysmlc_payload_of(event):\n \
+        \   from types import SimpleNamespace\n    if '_sysmlc_payload' in event.data:\n\
+        \        return event.data['_sysmlc_payload']\n    return SimpleNamespace(**event.data)\n\
+        batchSize = 4\ntoolWearLimit = 100.0\nwearPerPiece = 7.5\nmaxRetries = 3\n\
+        retryDelay = 2.0\nproduced = 0\nfaults = 0\nservices = 0\ntoolWear = 0.0\n\
+        status = \"offline\"\n_n_faultRecovery = 0\n_n_homing__axisX = 0\n_n_homing__axisY
+        = 0\n_n_homing__axisZ = 0\n_n_producing__loadPart = 0\n_n_producing__unloadPart
+        = 0\n_n_producing__machining__spindle__spinUp = 0\n_n_producing__machining__spindle__cutting
+        = 0\n_n_producing__machining__coolant__priming = 0\n_n_producing__machining__coolant__flowing
+        = 0\n_n_producing__machining__monitor__watching = 0\n_a_announcing = 0\n_a_triage
+        = 0\n_a_producing__machining__monitor__tripped = 0"
+      root state:
+        name: MillingWorkcellBehavior
+        initial: cold
+        contract:
+        - always: '(toolWear >= 0.0 and toolWear <= toolWearLimit) # sysmlc.constraint_id=0'
+        - always: '(produced >= 0 and faults >= 0 and services >= 0) # sysmlc.constraint_id=1'
+        - always: '(faults <= maxRetries) # sysmlc.constraint_id=2'
+        states:
+        - name: cold
+          on entry: status = "offline"
+          transitions:
+          - event: PowerOn
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: homing
+            priority: high
+        - name: homing
+          initial: homing::axisX
+          transitions:
+          - guard: "'homing' in _sysmlc_quake_completions"
+            target: ready
+          states:
+          - name: homing::axisX
+            on entry: "_n_homing__axisX = _n_homing__axisX + 1\nsend('_tick_homing__axisX_t1',
+              n=_n_homing__axisX, delay=0.3, _sysmlc_tick=('homing::axisX', '_n_homing__axisX'))"
+            transitions:
+            - event: _tick_homing__axisX_t1
+              guard: event.n == _n_homing__axisX
+              target: homing::axisY
+              priority: high
+          - name: homing::axisY
+            on entry: "_n_homing__axisY = _n_homing__axisY + 1\nsend('_tick_homing__axisY_t1',
+              n=_n_homing__axisY, delay=0.3, _sysmlc_tick=('homing::axisY', '_n_homing__axisY'))"
+            transitions:
+            - event: _tick_homing__axisY_t1
+              guard: event.n == _n_homing__axisY
+              target: homing::axisZ
+              priority: high
+          - name: homing::axisZ
+            on entry: "_n_homing__axisZ = _n_homing__axisZ + 1\nsend('_tick_homing__axisZ_t1',
+              n=_n_homing__axisZ, delay=0.3, _sysmlc_tick=('homing::axisZ', '_n_homing__axisZ'))"
+            transitions:
+            - event: _tick_homing__axisZ_t1
+              guard: event.n == _n_homing__axisZ
+              target: homing::done
+              priority: high
+          - name: homing::done
+            type: final
+            on entry: _sysmlc_quake_completions.add('homing')
+        - name: ready
+          on entry: status = "standby"
+          transitions:
+          - event: StartBatch
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort' and 
+              (toolWear < toolWearLimit * 0.8)
+            target: producing
+            action: status = "running"
+            priority: 3
+          - event: StartBatch
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort' and 
+              (toolWear >= toolWearLimit * 0.8)
+            target: toolService
+            priority: 2
+          - event: Shutdown
+            target: done
+            priority: high
+        - name: producing
+          initial: producing::loadPart
+          transitions:
+          - guard: "'producing' in _sysmlc_quake_completions and (produced + 1 < batchSize)"
+            target: producing
+            action: "produced = produced + 1\ntoolWear = toolWear + wearPerPiece"
+            priority: high
+          - guard: "'producing' in _sysmlc_quake_completions and (produced + 1 >=
+              batchSize)"
+            target: announcing
+            action: "produced = produced + 1\ntoolWear = toolWear + wearPerPiece\n\
+              faults = 0"
+          - event: DoorOpened
+            target: paused
+            priority: 2
+          - event: EStop
+            target: emergencyStop
+            priority: high
+          states:
+          - name: producing::loadPart
+            on entry: "_n_producing__loadPart = _n_producing__loadPart + 1\nsend('_tick_producing__loadPart_t1',
+              n=_n_producing__loadPart, delay=0.5, _sysmlc_tick=('producing::loadPart',
+              '_n_producing__loadPart'))"
+            transitions:
+            - event: _tick_producing__loadPart_t1
+              guard: event.n == _n_producing__loadPart
+              target: producing::machining
+              priority: high
+          - name: producing::machining
+            transitions:
+            - guard: "'producing::machining' in _sysmlc_quake_completions"
+              target: producing::unloadPart
+            parallel states:
+            - name: producing::machining::spindle
+              initial: producing::machining::spindle::spinUp
+              states:
+              - name: producing::machining::spindle::spinUp
+                on entry: "_n_producing__machining__spindle__spinUp = _n_producing__machining__spindle__spinUp
+                  + 1\nsend('_tick_producing__machining__spindle__spinUp_t1', n=_n_producing__machining__spindle__spinUp,
+                  delay=0.2, _sysmlc_tick=('producing::machining::spindle::spinUp',
+                  '_n_producing__machining__spindle__spinUp'))"
+                transitions:
+                - event: _tick_producing__machining__spindle__spinUp_t1
+                  guard: event.n == _n_producing__machining__spindle__spinUp
+                  target: producing::machining::spindle::cutting
+                  priority: high
+              - name: producing::machining::spindle::cutting
+                on entry: "_n_producing__machining__spindle__cutting = _n_producing__machining__spindle__cutting
+                  + 1\nsend('_tick_producing__machining__spindle__cutting_t1', n=_n_producing__machining__spindle__cutting,
+                  delay=1.0, _sysmlc_tick=('producing::machining::spindle::cutting',
+                  '_n_producing__machining__spindle__cutting'))"
+                transitions:
+                - event: _tick_producing__machining__spindle__cutting_t1
+                  guard: event.n == _n_producing__machining__spindle__cutting
+                  target: producing::machining::spindle::done
+                  priority: high
+              - name: producing::machining::spindle::done
+                type: final
+                on entry: 
+                  _sysmlc_quake_completions.add('producing::machining::spindle')
+            - name: producing::machining::coolant
+              initial: producing::machining::coolant::priming
+              states:
+              - name: producing::machining::coolant::priming
+                on entry: "_n_producing__machining__coolant__priming = _n_producing__machining__coolant__priming
+                  + 1\nsend('_tick_producing__machining__coolant__priming_t1', n=_n_producing__machining__coolant__priming,
+                  delay=0.1, _sysmlc_tick=('producing::machining::coolant::priming',
+                  '_n_producing__machining__coolant__priming'))"
+                transitions:
+                - event: _tick_producing__machining__coolant__priming_t1
+                  guard: event.n == _n_producing__machining__coolant__priming
+                  target: producing::machining::coolant::flowing
+                  priority: high
+              - name: producing::machining::coolant::flowing
+                on entry: "_n_producing__machining__coolant__flowing = _n_producing__machining__coolant__flowing
+                  + 1\nsend('_tick_producing__machining__coolant__flowing_t1', n=_n_producing__machining__coolant__flowing,
+                  delay=1.0, _sysmlc_tick=('producing::machining::coolant::flowing',
+                  '_n_producing__machining__coolant__flowing'))"
+                transitions:
+                - event: _tick_producing__machining__coolant__flowing_t1
+                  guard: event.n == _n_producing__machining__coolant__flowing
+                  target: producing::machining::coolant::done
+                  priority: high
+              - name: producing::machining::coolant::done
+                type: final
+                on entry: 
+                  _sysmlc_quake_completions.add('producing::machining::coolant')
+            - name: producing::machining::monitor
+              initial: producing::machining::monitor::watching
+              states:
+              - name: producing::machining::monitor::watching
+                on entry: "_n_producing__machining__monitor__watching = _n_producing__machining__monitor__watching
+                  + 1\nsend('_tick_producing__machining__monitor__watching_t1', n=_n_producing__machining__monitor__watching,
+                  delay=1.3, _sysmlc_tick=('producing::machining::monitor::watching',
+                  '_n_producing__machining__monitor__watching'))"
+                transitions:
+                - event: VibrationSpike
+                  guard: _sysmlc_payload_of(event).level >= 4
+                  target: producing::machining::monitor::tripped
+                  priority: 2
+                - event: _tick_producing__machining__monitor__watching_t1
+                  guard: event.n == _n_producing__machining__monitor__watching
+                  target: producing::machining::monitor::done
+                  priority: high
+              - name: producing::machining::monitor::tripped
+                on entry: _a_producing__machining__monitor__tripped = 1 if 
+                  (True) else 0
+                transitions:
+                - guard: _a_producing__machining__monitor__tripped == 1
+                  target: faultRecovery
+              - name: producing::machining::monitor::done
+                type: final
+                on entry: 
+                  _sysmlc_quake_completions.add('producing::machining::monitor')
+          - name: producing::unloadPart
+            on entry: "_n_producing__unloadPart = _n_producing__unloadPart + 1\nsend('_tick_producing__unloadPart_t1',
+              n=_n_producing__unloadPart, delay=0.3, _sysmlc_tick=('producing::unloadPart',
+              '_n_producing__unloadPart'))"
+            transitions:
+            - event: _tick_producing__unloadPart_t1
+              guard: event.n == _n_producing__unloadPart
+              target: producing::done
+              priority: high
+          - name: producing::done
+            type: final
+            on entry: _sysmlc_quake_completions.add('producing')
+        - name: paused
+          transitions:
+          - event: DoorClosed
+            target: producing
+            priority: 2
+          - event: EStop
+            target: emergencyStop
+            priority: high
+        - name: faultRecovery
+          on entry: "status = \"recovering\"\nfaults = faults + 1\n_n_faultRecovery
+            = _n_faultRecovery + 1\nsend('_tick_faultRecovery_t1', n=_n_faultRecovery,
+            delay=retryDelay, _sysmlc_tick=('faultRecovery', '_n_faultRecovery'))"
+          transitions:
+          - event: _tick_faultRecovery_t1
+            guard: event.n == _n_faultRecovery
+            target: triage
+            priority: high
+        - name: triage
+          on entry: _a_triage = 1 if (faults < maxRetries) else 2 if (faults >= 
+            maxRetries) else 0
+          transitions:
+          - guard: _a_triage == 1
+            target: producing
+            priority: high
+          - guard: _a_triage == 2
+            target: alarmed
+        - name: toolService
+          transitions:
+          - event: ToolChanged
+            target: ready
+            action: "toolWear = 0.0\nservices = services + 1"
+            priority: high
+        - name: announcing
+          on entry: _a_announcing = 1 if (True) else 0
+          transitions:
+          - guard: _a_announcing == 1
+            target: ready
+            action: _sysmlc_route("BatchReport", "commPort", 
+              _sysmlc_payload=_sysmlc_new_BatchReport(pieces=produced, 
+              wear=toolWear))
+        - name: emergencyStop
+          on entry: status = "failed"
+          transitions:
+          - event: Reset
+            target: cold
+            action: faults = 0
+            priority: high
+        - name: alarmed
+          on entry: status = "failed"
+          transitions:
+          - event: Reset
+            target: cold
+            action: faults = 0
+            priority: high
+        - name: done
+          type: final
+  - name: tb
+    definition: MillingWorkcellTester
+    behavior: MillingWorkcell::MillingWorkcellTest
+    statechart:
+      name: MillingWorkcellTest
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nfrom MillingWorkcell_millingWorkcellSystem_types
+        import BatchReport\nverdict = 0\n_n_powerWait = 0\n_n_startWait = 0\n_n_batchWait
+        = 0\n_a_fail = 0"
+      root state:
+        name: MillingWorkcellTest
+        initial: powerWait
+        contract:
+        - always: '(verdict == 0) # sysmlc.constraint_id=0'
+        states:
+        - name: powerWait
+          on entry: "_n_powerWait = _n_powerWait + 1\nsend('_tick_powerWait_t1', n=_n_powerWait,
+            delay=0.1, _sysmlc_tick=('powerWait', '_n_powerWait'))"
+          transitions:
+          - event: _tick_powerWait_t1
+            guard: event.n == _n_powerWait
+            target: startWait
+            action: _sysmlc_route("PowerOn", "commPort")
+            priority: high
+        - name: startWait
+          on entry: "_n_startWait = _n_startWait + 1\nsend('_tick_startWait_t1', n=_n_startWait,
+            delay=1.1, _sysmlc_tick=('startWait', '_n_startWait'))"
+          transitions:
+          - event: _tick_startWait_t1
+            guard: event.n == _n_startWait
+            target: batchWait
+            action: _sysmlc_route("StartBatch", "commPort")
+            priority: high
+        - name: batchWait
+          on entry: "_n_batchWait = _n_batchWait + 1\nsend('_tick_batchWait_t1', n=_n_batchWait,
+            delay=20.0, _sysmlc_tick=('batchWait', '_n_batchWait'))"
+          transitions:
+          - event: BatchReport
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: done
+            priority: 2
+          - event: _tick_batchWait_t1
+            guard: event.n == _n_batchWait
+            target: fail
+            priority: high
+        - name: fail
+          on entry: "verdict = 1\n_a_fail = 1 if (True) else 0"
+          transitions:
+          - guard: _a_fail == 1
+            target: done
+        - name: done
+          type: final
+  routes:
+  - source: plant
+    source_port: commPort
+    signal: BatchReport
+    target: tb
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: PowerOn
+    target: plant
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: StartBatch
+    target: plant
+    target_port: commPort

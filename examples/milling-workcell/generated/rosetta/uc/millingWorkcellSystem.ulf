@@ -1,0 +1,1158 @@
+preamble {=
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include "millingWorkcellSystem_types.h"
+  typedef enum { SYSMLC_CLOSED, SYSMLC_OPEN, SYSMLC_HOLDING } sysmlc_slot_t;
+  typedef struct { sysmlc_slot_t slot; int key; tag_t tag; sysmlc_payload_t value; } sysmlc_pending_t;
+  typedef enum { SYSMLC_IDLE, SYSMLC_ANCESTOR, SYSMLC_SELECTED } sysmlc_selection_state_t;
+  typedef struct { sysmlc_selection_state_t state; int key; sysmlc_payload_t value; } sysmlc_selection_t;
+  typedef enum { SYSMLC_DECLINED, SYSMLC_HELD, SYSMLC_ACCEPTED } sysmlc_outcome_t;
+  typedef struct { sysmlc_outcome_t outcome; tag_t tag; } sysmlc_consumption_t;
+  typedef struct { bool active; tag_t tag; sysmlc_payload_t value; } sysmlc_wait_t;
+=}
+
+reactor MillingWorkcell_homing {
+  input _entry_order: bool
+  output completed: bool
+  output current_state: {= const char* =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  initial mode axisX {
+    timer t_axisX(300 msec)
+    reaction(startup) _entry_order -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcell.axisX");
+        lf_set(current_state, ("homing.axisX"));
+      }
+    =}
+    reaction(reset) _entry_order -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcell.axisX");
+        lf_set(current_state, ("homing.axisX"));
+      }
+    =}
+    reaction(t_axisX) -> reset(axisY) {=
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.axisX");
+      lf_set_mode(axisY);
+    =}
+  }
+  mode axisY {
+    timer t_axisY(300 msec)
+    reaction(reset) _entry_order -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.axisY");
+      lf_set(current_state, ("homing.axisY"));
+    =}
+    reaction(t_axisY) -> reset(axisZ) {=
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.axisY");
+      lf_set_mode(axisZ);
+    =}
+  }
+  mode axisZ {
+    timer t_axisZ(300 msec)
+    reaction(reset) _entry_order -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.axisZ");
+      lf_set(current_state, ("homing.axisZ"));
+    =}
+    reaction(t_axisZ) -> reset(done) {=
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.axisZ");
+      lf_set_mode(done);
+    =}
+  }
+  mode done {
+    reaction(reset) _entry_order -> current_state, completed {=
+      lf_set(current_state, ("homing.done"));
+      lf_set(completed, (true));
+    =}
+  }
+}
+
+reactor MillingWorkcell_producing_machining_spindle {
+  input _entry_order: bool
+  input _exit: bool
+  output completed: bool
+  output current_state: {= const char* =}
+  output _busy: tag_t
+  output _settled: bool
+  output _exited: bool
+  reset state _t_spinUp_due: instant_t = {= NEVER =}
+  reset state _t_cutting_due: instant_t = {= NEVER =}
+  reset state _active: int = {= 0 =}
+  reset state _exit_requested: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  initial mode spinUp {
+    timer t_spinUp(200 msec)
+    reaction(startup) _entry_order -> current_state, _busy, _settled {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcell.spinUp");
+        lf_set(current_state, ("producing.machining.spindle.spinUp"));
+        self->_active = 4;
+        self->_exit_requested = false;
+        self->_t_spinUp_due = env->get_elapsed_logical_time(env) + 200000000;
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(reset) _entry_order -> current_state, _busy, _settled {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcell.spinUp");
+        lf_set(current_state, ("producing.machining.spindle.spinUp"));
+        self->_active = 4;
+        self->_exit_requested = false;
+        self->_t_spinUp_due = env->get_elapsed_logical_time(env) + 200000000;
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(t_spinUp) -> reset(cutting), _exited, _busy {=
+      if (env->get_elapsed_logical_time(env) == self->_t_spinUp_due) {
+        self->_t_spinUp_due = NEVER;
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.spinUp");
+        lf_set_mode(cutting);
+        self->_active = 0;
+        if (self->_exit_requested) {
+          lf_set(_exited, (true));
+          self->_exit_requested = false;
+        }
+        lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, env->scheduler->current_tag(env->scheduler)) > 0 ? _busy->value : env->scheduler->current_tag(env->scheduler)));
+      }
+    =}
+  }
+  mode cutting {
+    timer t_cutting(1 sec)
+    reaction(reset) _entry_order -> current_state, _busy, _settled {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.cutting");
+      lf_set(current_state, ("producing.machining.spindle.cutting"));
+      self->_active = 5;
+      self->_exit_requested = false;
+      self->_t_cutting_due = env->get_elapsed_logical_time(env) + 1000000000;
+      lf_set(_settled, (true));
+    =}
+    reaction(t_cutting) -> reset(done), _exited, _busy {=
+      if (env->get_elapsed_logical_time(env) == self->_t_cutting_due) {
+        self->_t_cutting_due = NEVER;
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.cutting");
+        lf_set_mode(done);
+        self->_active = 0;
+        if (self->_exit_requested) {
+          lf_set(_exited, (true));
+          self->_exit_requested = false;
+        }
+        lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, env->scheduler->current_tag(env->scheduler)) > 0 ? _busy->value : env->scheduler->current_tag(env->scheduler)));
+      }
+    =}
+  }
+  mode done {
+    reaction(reset) _entry_order -> current_state, completed, _busy, _settled {=
+      lf_set(current_state, ("producing.machining.spindle.done"));
+      lf_set(completed, (true));
+      self->_active = 0;
+      lf_set(_settled, (true));
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self->_exit_requested = true;
+    if (self->_active == 4) {
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.spinUp");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 5) {
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.cutting");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 0) {
+      lf_set(_exited, (true));
+      self->_exit_requested = false;
+    }
+  =}
+}
+
+reactor MillingWorkcell_producing_machining_coolant {
+  input _entry_order: bool
+  input _exit: bool
+  output completed: bool
+  output current_state: {= const char* =}
+  output _busy: tag_t
+  output _settled: bool
+  output _exited: bool
+  reset state _t_priming_due: instant_t = {= NEVER =}
+  reset state _t_flowing_due: instant_t = {= NEVER =}
+  reset state _active: int = {= 0 =}
+  reset state _exit_requested: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  initial mode priming {
+    timer t_priming(100 msec)
+    reaction(startup) _entry_order -> current_state, _busy, _settled {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcell.priming");
+        lf_set(current_state, ("producing.machining.coolant.priming"));
+        self->_active = 6;
+        self->_exit_requested = false;
+        self->_t_priming_due = env->get_elapsed_logical_time(env) + 100000000;
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(reset) _entry_order -> current_state, _busy, _settled {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcell.priming");
+        lf_set(current_state, ("producing.machining.coolant.priming"));
+        self->_active = 6;
+        self->_exit_requested = false;
+        self->_t_priming_due = env->get_elapsed_logical_time(env) + 100000000;
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(t_priming) -> reset(flowing), _exited, _busy {=
+      if (env->get_elapsed_logical_time(env) == self->_t_priming_due) {
+        self->_t_priming_due = NEVER;
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.priming");
+        lf_set_mode(flowing);
+        self->_active = 0;
+        if (self->_exit_requested) {
+          lf_set(_exited, (true));
+          self->_exit_requested = false;
+        }
+        lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, env->scheduler->current_tag(env->scheduler)) > 0 ? _busy->value : env->scheduler->current_tag(env->scheduler)));
+      }
+    =}
+  }
+  mode flowing {
+    timer t_flowing(1 sec)
+    reaction(reset) _entry_order -> current_state, _busy, _settled {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.flowing");
+      lf_set(current_state, ("producing.machining.coolant.flowing"));
+      self->_active = 7;
+      self->_exit_requested = false;
+      self->_t_flowing_due = env->get_elapsed_logical_time(env) + 1000000000;
+      lf_set(_settled, (true));
+    =}
+    reaction(t_flowing) -> reset(done), _exited, _busy {=
+      if (env->get_elapsed_logical_time(env) == self->_t_flowing_due) {
+        self->_t_flowing_due = NEVER;
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.flowing");
+        lf_set_mode(done);
+        self->_active = 0;
+        if (self->_exit_requested) {
+          lf_set(_exited, (true));
+          self->_exit_requested = false;
+        }
+        lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, env->scheduler->current_tag(env->scheduler)) > 0 ? _busy->value : env->scheduler->current_tag(env->scheduler)));
+      }
+    =}
+  }
+  mode done {
+    reaction(reset) _entry_order -> current_state, completed, _busy, _settled {=
+      lf_set(current_state, ("producing.machining.coolant.done"));
+      lf_set(completed, (true));
+      self->_active = 0;
+      lf_set(_settled, (true));
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self->_exit_requested = true;
+    if (self->_active == 6) {
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.priming");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 7) {
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.flowing");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 0) {
+      lf_set(_exited, (true));
+      self->_exit_requested = false;
+    }
+  =}
+}
+
+reactor MillingWorkcell_producing_machining_monitor {
+  input VibrationSpike: milling_workcell_vibration_spike_t
+  input _entry_order: bool
+  input _exit: bool
+  output completed: bool
+  output current_state: {= const char* =}
+  output exit_0: bool
+  output exit_0_done: bool
+  output _busy: tag_t
+  output _settled: bool
+  output _exited: bool
+  reset state watching_fired: bool = {= false =}
+  reset state _t_watching_due: instant_t = {= NEVER =}
+  reset state _active: int = {= 0 =}
+  reset state _exit_requested: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  initial mode watching {
+    timer t_watching(1300 msec)
+    reaction(startup) _entry_order -> current_state, _busy, _settled {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcell.watching");
+        lf_set(current_state, ("producing.machining.monitor.watching"));
+        self->_active = 8;
+        self->_exit_requested = false;
+        self->_t_watching_due = env->get_elapsed_logical_time(env) + 1300000000;
+        self->watching_fired = false;
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(reset) _entry_order -> current_state, _busy, _settled {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcell.watching");
+        lf_set(current_state, ("producing.machining.monitor.watching"));
+        self->_active = 8;
+        self->_exit_requested = false;
+        self->_t_watching_due = env->get_elapsed_logical_time(env) + 1300000000;
+        self->watching_fired = false;
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(VibrationSpike) -> reset(tripped), _exited, _busy {=
+      if (!self->watching_fired) {
+        if (VibrationSpike->value.level >= 4) {
+          LF_DEBUG(ENV, "%s", "exited MillingWorkcell.watching");
+          lf_set_mode(tripped);
+          self->_active = 0;
+          if (self->_exit_requested) {
+            lf_set(_exited, (true));
+            self->_exit_requested = false;
+          }
+          self->watching_fired = true;
+          lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, env->scheduler->current_tag(env->scheduler)) > 0 ? _busy->value : env->scheduler->current_tag(env->scheduler)));
+        }
+      }
+    =}
+    reaction(t_watching) -> reset(done), _exited, _busy {=
+      if (!self->watching_fired) {
+        if (env->get_elapsed_logical_time(env) == self->_t_watching_due) {
+          self->_t_watching_due = NEVER;
+          LF_DEBUG(ENV, "%s", "exited MillingWorkcell.watching");
+          lf_set_mode(done);
+          self->_active = 0;
+          if (self->_exit_requested) {
+            lf_set(_exited, (true));
+            self->_exit_requested = false;
+          }
+          self->watching_fired = true;
+          lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, env->scheduler->current_tag(env->scheduler)) > 0 ? _busy->value : env->scheduler->current_tag(env->scheduler)));
+        }
+      }
+    =}
+  }
+  mode tripped {
+    reaction(reset) _entry_order -> current_state, exit_0, exit_0_done, _exited, _busy, _settled {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.tripped");
+      lf_set(current_state, ("producing.machining.monitor.tripped"));
+      self->_active = 9;
+      self->_exit_requested = false;
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.tripped");
+      lf_set(exit_0, (true));
+      lf_set(exit_0_done, (true));
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+      lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, NEVER_TAG) > 0 ? _busy->value : NEVER_TAG));
+    =}
+  }
+  mode done {
+    reaction(reset) _entry_order -> current_state, completed, _busy, _settled {=
+      lf_set(current_state, ("producing.machining.monitor.done"));
+      lf_set(completed, (true));
+      self->_active = 0;
+      lf_set(_settled, (true));
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self->_exit_requested = true;
+    if (self->_active == 8) {
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.watching");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 9) {
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.tripped");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 0) {
+      lf_set(_exited, (true));
+      self->_exit_requested = false;
+    }
+  =}
+}
+
+reactor MillingWorkcell_producing {
+  input VibrationSpike: milling_workcell_vibration_spike_t
+  input _entry_order: bool
+  input _exit: bool
+  output completed: bool
+  output current_state: {= const char* =}
+  output exit_0: bool
+  output exit_0_done: bool
+  output _busy: tag_t
+  output _settled: bool
+  output _exited: bool
+  reset state _t_loadPart_due: instant_t = {= NEVER =}
+  reset state machining_spindle_done: bool = {= false =}
+  reset state machining_coolant_done: bool = {= false =}
+  reset state machining_monitor_done: bool = {= false =}
+  reset state _machining_c_spindle_busy: bool = {= false =}
+  reset state _machining_c_coolant_busy: bool = {= false =}
+  reset state _machining_c_monitor_busy: bool = {= false =}
+  reset state _machining_pending: sysmlc_pending_t = {= (sysmlc_pending_t){ 0 } =}
+  reset state _machining_sel: sysmlc_selection_t = {= (sysmlc_selection_t){ 0 } =}
+  reset state _t_unloadPart_due: instant_t = {= NEVER =}
+  reset state _active: int = {= 0 =}
+  reset state _exit_requested: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  initial mode loadPart {
+    timer t_loadPart(500 msec)
+    reaction(startup) _entry_order -> current_state, _busy, _settled {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcell.loadPart");
+        lf_set(current_state, ("producing.loadPart"));
+        self->_active = 2;
+        self->_exit_requested = false;
+        self->_t_loadPart_due = env->get_elapsed_logical_time(env) + 500000000;
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(reset) _entry_order -> current_state, _busy, _settled {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcell.loadPart");
+        lf_set(current_state, ("producing.loadPart"));
+        self->_active = 2;
+        self->_exit_requested = false;
+        self->_t_loadPart_due = env->get_elapsed_logical_time(env) + 500000000;
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(t_loadPart) -> reset(machining), _exited, _busy {=
+      if (env->get_elapsed_logical_time(env) == self->_t_loadPart_due) {
+        self->_t_loadPart_due = NEVER;
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.loadPart");
+        lf_set_mode(machining);
+        self->_active = 0;
+        if (self->_exit_requested) {
+          lf_set(_exited, (true));
+          self->_exit_requested = false;
+        }
+        lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, env->scheduler->current_tag(env->scheduler)) > 0 ? _busy->value : env->scheduler->current_tag(env->scheduler)));
+      }
+    =}
+  }
+  mode unloadPart {
+    timer t_unloadPart(300 msec)
+    reaction(reset) _entry_order -> current_state, _busy, _settled {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.unloadPart");
+      lf_set(current_state, ("producing.unloadPart"));
+      self->_active = 10;
+      self->_exit_requested = false;
+      self->_t_unloadPart_due = env->get_elapsed_logical_time(env) + 300000000;
+      lf_set(_settled, (true));
+    =}
+    reaction(t_unloadPart) -> reset(done), _exited, _busy {=
+      if (env->get_elapsed_logical_time(env) == self->_t_unloadPart_due) {
+        self->_t_unloadPart_due = NEVER;
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.unloadPart");
+        lf_set_mode(done);
+        self->_active = 0;
+        if (self->_exit_requested) {
+          lf_set(_exited, (true));
+          self->_exit_requested = false;
+        }
+        lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, env->scheduler->current_tag(env->scheduler)) > 0 ? _busy->value : env->scheduler->current_tag(env->scheduler)));
+      }
+    =}
+  }
+  mode done {
+    reaction(reset) _entry_order -> current_state, completed, _busy, _settled {=
+      lf_set(current_state, ("producing.done"));
+      lf_set(completed, (true));
+      self->_active = 0;
+      lf_set(_settled, (true));
+    =}
+  }
+  mode machining {
+    c_spindle = new MillingWorkcell_producing_machining_spindle()
+    c_coolant = new MillingWorkcell_producing_machining_coolant()
+    c_monitor = new MillingWorkcell_producing_machining_monitor()
+    VibrationSpike -> c_monitor.VibrationSpike
+    reaction(reset) _entry_order -> current_state, c_spindle._entry_order, c_coolant._entry_order, c_monitor._entry_order {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.machining");
+      lf_set(current_state, ("producing.machining"));
+      self->_active = 3;
+      self->_exit_requested = false;
+      self->machining_spindle_done = false;
+      self->machining_coolant_done = false;
+      self->machining_monitor_done = false;
+      self->_machining_sel.state = SYSMLC_IDLE;
+      self->_machining_c_spindle_busy = true;
+      self->_machining_c_coolant_busy = true;
+      self->_machining_c_monitor_busy = true;
+      self->_machining_pending.slot = SYSMLC_OPEN;
+    =}
+    reaction(c_spindle.current_state) -> current_state {=
+      lf_set(current_state, (c_spindle.current_state->value));
+    =}
+    reaction(c_coolant.current_state) -> current_state {=
+      lf_set(current_state, (c_coolant.current_state->value));
+    =}
+    reaction(c_monitor.current_state) -> current_state {=
+      lf_set(current_state, (c_monitor.current_state->value));
+    =}
+    reaction(c_spindle.completed, c_coolant.completed, c_monitor.completed) -> reset(unloadPart), _exited, _busy {=
+      if (lf_is_present(c_spindle.completed)) {
+        self->machining_spindle_done = true;
+      }
+      if (lf_is_present(c_coolant.completed)) {
+        self->machining_coolant_done = true;
+      }
+      if (lf_is_present(c_monitor.completed)) {
+        self->machining_monitor_done = true;
+      }
+      if (self->machining_spindle_done && self->machining_coolant_done && self->machining_monitor_done) {
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.machining");
+        lf_set_mode(unloadPart);
+        self->_active = 0;
+        if (self->_exit_requested) {
+          lf_set(_exited, (true));
+          self->_exit_requested = false;
+        }
+        self->_machining_pending.slot = SYSMLC_CLOSED;
+        lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, NEVER_TAG) > 0 ? _busy->value : NEVER_TAG));
+      }
+    =}
+    reaction(c_spindle._busy, c_coolant._busy, c_monitor._busy, c_spindle._settled, c_coolant._settled, c_monitor._settled) -> _busy, _settled {=
+      if (lf_is_present(c_spindle._busy)) {
+        self->_machining_c_spindle_busy = true;
+      } else if (lf_is_present(c_spindle._settled)) {
+        self->_machining_c_spindle_busy = false;
+      }
+      if (lf_is_present(c_coolant._busy)) {
+        self->_machining_c_coolant_busy = true;
+      } else if (lf_is_present(c_coolant._settled)) {
+        self->_machining_c_coolant_busy = false;
+      }
+      if (lf_is_present(c_monitor._busy)) {
+        self->_machining_c_monitor_busy = true;
+      } else if (lf_is_present(c_monitor._settled)) {
+        self->_machining_c_monitor_busy = false;
+      }
+      tag_t _newest = NEVER_TAG;
+      if (lf_is_present(c_spindle._busy) && lf_tag_compare(c_spindle._busy->value, _newest) > 0) {
+        _newest = c_spindle._busy->value;
+      }
+      if (lf_is_present(c_coolant._busy) && lf_tag_compare(c_coolant._busy->value, _newest) > 0) {
+        _newest = c_coolant._busy->value;
+      }
+      if (lf_is_present(c_monitor._busy) && lf_tag_compare(c_monitor._busy->value, _newest) > 0) {
+        _newest = c_monitor._busy->value;
+      }
+      if ((self->_machining_c_spindle_busy || self->_machining_c_coolant_busy || self->_machining_c_monitor_busy)) {
+        lf_set(_busy, (lf_is_present(_busy) && lf_tag_compare(_busy->value, _newest) > 0 ? _busy->value : _newest));
+      } else if (self->_machining_pending.slot != SYSMLC_CLOSED) {
+        lf_set(_settled, (true));
+      }
+    =}
+    reaction(c_monitor.exit_0) -> exit_0, c_spindle._exit {=
+      if (self->_machining_sel.state != SYSMLC_IDLE) {
+        throw("MillingWorkcell::MillingWorkcellBehavior: competing departures of parallel state producing.machining at one tag are not supported");
+      }
+      self->_machining_sel = (sysmlc_selection_t){ .state = SYSMLC_SELECTED, .key = -1 };
+      lf_set(exit_0, (true));
+      self->_machining_pending.slot = SYSMLC_CLOSED;
+      lf_set(c_spindle._exit, (true));
+      self->_active = 1;
+    =}
+    reaction(_exit) -> c_spindle._exit, _exited {=
+      self->_exit_requested = true;
+      if (self->_active == 3) {
+        self->_machining_sel = (sysmlc_selection_t){ .state = SYSMLC_ANCESTOR };
+        self->_active = 1;
+        lf_set(c_spindle._exit, (true));
+      } else if (self->_active == 0) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    =}
+    reaction(c_spindle._exited) -> c_coolant._exit {=
+      if (self->_machining_sel.state != SYSMLC_IDLE) {
+        if (!self->machining_spindle_done) {
+        }
+        lf_set(c_coolant._exit, (true));
+      }
+    =}
+    reaction(c_coolant._exited) -> c_monitor._exit {=
+      if (self->_machining_sel.state != SYSMLC_IDLE) {
+        if (!self->machining_coolant_done) {
+        }
+        lf_set(c_monitor._exit, (true));
+      }
+    =}
+    reaction(c_monitor._exited) -> exit_0_done, _exited {=
+      if (self->_machining_sel.state != SYSMLC_IDLE) {
+        if (!self->machining_monitor_done) {
+        }
+        if (self->_machining_sel.state == SYSMLC_SELECTED) {
+          int _key = self->_machining_sel.key;
+          sysmlc_payload_t _payload = self->_machining_sel.value;
+          if (_key == -1) {
+            LF_DEBUG(ENV, "%s", "exited MillingWorkcell.machining");
+            lf_set(exit_0_done, (true));
+          }
+        } else {
+          LF_DEBUG(ENV, "%s", "exited MillingWorkcell.machining");
+        }
+        self->_machining_sel.state = SYSMLC_IDLE;
+        self->_active = 0;
+        if (self->_exit_requested) {
+          lf_set(_exited, (true));
+          self->_exit_requested = false;
+        }
+      }
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self->_exit_requested = true;
+    if (self->_active == 2) {
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.loadPart");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 10) {
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.unloadPart");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 0) {
+      lf_set(_exited, (true));
+      self->_exit_requested = false;
+    }
+  =}
+}
+
+reactor MillingWorkcell(batchSize: int32_t = {= 4 =}, toolWearLimit: double = {= 100.0 =}, wearPerPiece: double = {= 7.5 =}, maxRetries: int32_t = {= 3 =}) {
+  input PowerOn: bool
+  input StartBatch: bool
+  input Shutdown: bool
+  input DoorOpened: bool
+  input EStop: bool
+  input DoorClosed: bool
+  input ToolChanged: bool
+  input Reset: bool
+  input VibrationSpike: milling_workcell_vibration_spike_t
+  output current_state: {= const char* =}
+  output BatchReport: milling_workcell_batch_report_t
+  state retryDelay: double = {= 2.0 =}
+  state produced: int32_t = {= 0 =}
+  state faults: int32_t = {= 0 =}
+  state services: int32_t = {= 0 =}
+  state toolWear: double = {= 0.0 =}
+  state status: milling_workcell_cell_status_t = {= MILLING_WORKCELL_CELL_STATUS_OFFLINE =}
+  state ready_fired: bool = {= false =}
+  state producing_fired: bool = {= false =}
+  state _producing_c_producing_busy: bool = {= false =}
+  state _producing_pending: sysmlc_pending_t = {= (sysmlc_pending_t){ 0 } =}
+  state _producing_sel: sysmlc_selection_t = {= (sysmlc_selection_t){ 0 } =}
+  state paused_fired: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  reaction(startup) {=
+    if (!(self->toolWear >= 0.0 && self->toolWear <= self->toolWearLimit)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":0,\"scope\":\"\",\"name\":\"wearWithinLimit\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+      exit(1);
+    }
+    if (!(self->produced >= 0 && self->faults >= 0 && self->services >= 0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+      exit(1);
+    }
+    if (!(self->faults <= self->maxRetries)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":2,\"scope\":\"\",\"name\":\"retriesBounded\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+      exit(1);
+    }
+  =}
+  initial mode cold {
+    reaction(startup) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcell.cold");
+        lf_set(current_state, ("cold"));
+        self->status = MILLING_WORKCELL_CELL_STATUS_OFFLINE;
+      }
+    =}
+    reaction(reset) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcell.cold");
+        lf_set(current_state, ("cold"));
+        self->status = MILLING_WORKCELL_CELL_STATUS_OFFLINE;
+      }
+    =}
+    reaction(PowerOn) -> reset(homing) {=
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.cold");
+      lf_set_mode(homing);
+    =}
+  }
+  mode homing {
+    c_homing = new MillingWorkcell_homing()
+    reaction(reset) -> current_state, c_homing._entry_order {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.homing");
+      lf_set(current_state, ("homing"));
+    =}
+    reaction(c_homing.current_state) -> current_state {=
+      lf_set(current_state, (c_homing.current_state->value));
+    =}
+    reaction(c_homing.completed) -> reset(ready) {=
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.homing");
+      lf_set_mode(ready);
+    =}
+  }
+  mode ready {
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.ready");
+      lf_set(current_state, ("ready"));
+      self->status = MILLING_WORKCELL_CELL_STATUS_STANDBY;
+      self->ready_fired = false;
+    =}
+    reaction(StartBatch) -> reset(producing), reset(toolService) {=
+      if (!self->ready_fired) {
+        if (self->toolWear < self->toolWearLimit * 0.8) {
+          LF_DEBUG(ENV, "%s", "exited MillingWorkcell.ready");
+          self->status = MILLING_WORKCELL_CELL_STATUS_RUNNING;
+          lf_set_mode(producing);
+          self->ready_fired = true;
+        } else if (self->toolWear >= self->toolWearLimit * 0.8) {
+          LF_DEBUG(ENV, "%s", "exited MillingWorkcell.ready");
+          lf_set_mode(toolService);
+          self->ready_fired = true;
+        }
+      }
+    =}
+    reaction(Shutdown) -> reset(done) {=
+      if (!self->ready_fired) {
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.ready");
+        lf_set_mode(done);
+        self->ready_fired = true;
+      }
+    =}
+  }
+  mode paused {
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.paused");
+      lf_set(current_state, ("paused"));
+      self->paused_fired = false;
+    =}
+    reaction(DoorClosed) -> reset(producing) {=
+      if (!self->paused_fired) {
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.paused");
+        lf_set_mode(producing);
+        self->paused_fired = true;
+      }
+    =}
+    reaction(EStop) -> reset(emergencyStop) {=
+      if (!self->paused_fired) {
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.paused");
+        lf_set_mode(emergencyStop);
+        self->paused_fired = true;
+      }
+    =}
+  }
+  mode faultRecovery {
+    logical action after_faultRecovery_act
+    reaction(reset) -> current_state, after_faultRecovery_act {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.faultRecovery");
+      lf_set(current_state, ("faultRecovery"));
+      self->status = MILLING_WORKCELL_CELL_STATUS_RECOVERING;
+      self->faults = self->faults + 1;
+      if (!(self->produced >= 0 && self->faults >= 0 && self->services >= 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+        exit(1);
+      }
+      if (!(self->faults <= self->maxRetries)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":2,\"scope\":\"\",\"name\":\"retriesBounded\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+        exit(1);
+      }
+      interval_t _after_ns = (interval_t)((self->retryDelay) * 1e9);
+      lf_schedule(after_faultRecovery_act, _after_ns);
+    =}
+    reaction(after_faultRecovery_act) -> reset(triage) {=
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.faultRecovery");
+      lf_set_mode(triage);
+    =}
+  }
+  mode triage {
+    reaction(reset) -> current_state, reset(producing), reset(alarmed) {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.triage");
+      lf_set(current_state, ("triage"));
+      if (self->faults < self->maxRetries) {
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.triage");
+        lf_set_mode(producing);
+      } else if (self->faults >= self->maxRetries) {
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.triage");
+        lf_set_mode(alarmed);
+      }
+    =}
+  }
+  mode toolService {
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.toolService");
+      lf_set(current_state, ("toolService"));
+    =}
+    reaction(ToolChanged) -> reset(ready) {=
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.toolService");
+      self->toolWear = 0.0;
+      if (!(self->toolWear >= 0.0 && self->toolWear <= self->toolWearLimit)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":0,\"scope\":\"\",\"name\":\"wearWithinLimit\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+        exit(1);
+      }
+      self->services = self->services + 1;
+      if (!(self->produced >= 0 && self->faults >= 0 && self->services >= 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+        exit(1);
+      }
+      lf_set_mode(ready);
+    =}
+  }
+  mode announcing {
+    reaction(reset) -> current_state, reset(ready), BatchReport {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.announcing");
+      lf_set(current_state, ("announcing"));
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.announcing");
+      if (lf_is_present(BatchReport)) {
+        throw("multiple modeled events on LF port BatchReport at the same tag; event coalescing is not supported");
+      }
+      lf_set(BatchReport, ((milling_workcell_batch_report_t){ .pieces = self->produced, .wear = self->toolWear }));
+      lf_set_mode(ready);
+    =}
+  }
+  mode emergencyStop {
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.emergencyStop");
+      lf_set(current_state, ("emergencyStop"));
+      self->status = MILLING_WORKCELL_CELL_STATUS_FAILED;
+    =}
+    reaction(Reset) -> reset(cold) {=
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.emergencyStop");
+      self->faults = 0;
+      if (!(self->produced >= 0 && self->faults >= 0 && self->services >= 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+        exit(1);
+      }
+      if (!(self->faults <= self->maxRetries)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":2,\"scope\":\"\",\"name\":\"retriesBounded\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+        exit(1);
+      }
+      lf_set_mode(cold);
+    =}
+  }
+  mode alarmed {
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.alarmed");
+      lf_set(current_state, ("alarmed"));
+      self->status = MILLING_WORKCELL_CELL_STATUS_FAILED;
+    =}
+    reaction(Reset) -> reset(cold) {=
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.alarmed");
+      self->faults = 0;
+      if (!(self->produced >= 0 && self->faults >= 0 && self->services >= 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+        exit(1);
+      }
+      if (!(self->faults <= self->maxRetries)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":2,\"scope\":\"\",\"name\":\"retriesBounded\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+        exit(1);
+      }
+      lf_set_mode(cold);
+    =}
+  }
+  mode done {
+    reaction(reset) -> current_state {=
+      lf_set(current_state, ("done"));
+    =}
+  }
+  mode producing {
+    c_producing = new MillingWorkcell_producing()
+    VibrationSpike -> c_producing.VibrationSpike
+    reaction(reset) -> current_state, c_producing._entry_order {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcell.producing");
+      lf_set(current_state, ("producing"));
+      self->producing_fired = false;
+      self->_producing_sel.state = SYSMLC_IDLE;
+      self->_producing_c_producing_busy = true;
+      self->_producing_pending.slot = SYSMLC_OPEN;
+    =}
+    reaction(DoorOpened) c_producing._busy -> c_producing._exit, reset(paused) {=
+      if (!self->producing_fired) {
+        tag_t _tag = env->scheduler->current_tag(env->scheduler);
+        if ((self->_producing_c_producing_busy) || lf_is_present(c_producing._busy)) {
+          if (self->_producing_pending.slot == SYSMLC_HOLDING) {
+            throw("MillingWorkcell::MillingWorkcellBehavior: signal DoorOpened arrived at state producing while an earlier event is retained until its substates settle; overlapping retained events are not supported");
+          }
+          self->_producing_pending = (sysmlc_pending_t){ .slot = SYSMLC_HOLDING, .key = 4, .tag = _tag };
+        } else {
+          self->_producing_sel = (sysmlc_selection_t){ .state = SYSMLC_SELECTED, .key = 2 };
+          lf_set(c_producing._exit, (true));
+          lf_set_mode(paused);
+          self->producing_fired = true;
+          self->_producing_pending.slot = SYSMLC_CLOSED;
+        }
+      }
+    =}
+    reaction(EStop) c_producing._busy -> c_producing._exit, reset(emergencyStop) {=
+      if (!self->producing_fired) {
+        tag_t _tag = env->scheduler->current_tag(env->scheduler);
+        if ((self->_producing_c_producing_busy) || lf_is_present(c_producing._busy)) {
+          if (self->_producing_pending.slot == SYSMLC_HOLDING) {
+            throw("MillingWorkcell::MillingWorkcellBehavior: signal EStop arrived at state producing while an earlier event is retained until its substates settle; overlapping retained events are not supported");
+          }
+          self->_producing_pending = (sysmlc_pending_t){ .slot = SYSMLC_HOLDING, .key = 5, .tag = _tag };
+        } else {
+          self->_producing_sel = (sysmlc_selection_t){ .state = SYSMLC_SELECTED, .key = 3 };
+          lf_set(c_producing._exit, (true));
+          lf_set_mode(emergencyStop);
+          self->producing_fired = true;
+          self->_producing_pending.slot = SYSMLC_CLOSED;
+        }
+      }
+    =}
+    reaction(c_producing.current_state) -> current_state {=
+      lf_set(current_state, (c_producing.current_state->value));
+    =}
+    reaction(c_producing.completed) -> reset(producing), reset(announcing) {=
+      if (self->produced + 1 < self->batchSize) {
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.producing");
+        self->produced = self->produced + 1;
+        if (!(self->produced >= 0 && self->faults >= 0 && self->services >= 0)) {
+          fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+          exit(1);
+        }
+        self->toolWear = self->toolWear + self->wearPerPiece;
+        if (!(self->toolWear >= 0.0 && self->toolWear <= self->toolWearLimit)) {
+          fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":0,\"scope\":\"\",\"name\":\"wearWithinLimit\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+          exit(1);
+        }
+        lf_set_mode(producing);
+        self->_producing_pending.slot = SYSMLC_CLOSED;
+      } else if (self->produced + 1 >= self->batchSize) {
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcell.producing");
+        self->produced = self->produced + 1;
+        if (!(self->produced >= 0 && self->faults >= 0 && self->services >= 0)) {
+          fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+          exit(1);
+        }
+        self->toolWear = self->toolWear + self->wearPerPiece;
+        if (!(self->toolWear >= 0.0 && self->toolWear <= self->toolWearLimit)) {
+          fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":0,\"scope\":\"\",\"name\":\"wearWithinLimit\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+          exit(1);
+        }
+        self->faults = 0;
+        if (!(self->produced >= 0 && self->faults >= 0 && self->services >= 0)) {
+          fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":1,\"scope\":\"\",\"name\":\"countersNonNegative\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+          exit(1);
+        }
+        if (!(self->faults <= self->maxRetries)) {
+          fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcell\",\"check_id\":2,\"scope\":\"\",\"name\":\"retriesBounded\",\"behavior\":\"MillingWorkcell::MillingWorkcellBehavior\"}");
+          exit(1);
+        }
+        lf_set_mode(announcing);
+        self->_producing_pending.slot = SYSMLC_CLOSED;
+      }
+    =}
+    reaction(c_producing._busy, c_producing._settled) -> c_producing._exit, reset(paused), reset(emergencyStop) {=
+      if (lf_is_present(c_producing._busy)) {
+        self->_producing_c_producing_busy = true;
+      } else if (lf_is_present(c_producing._settled)) {
+        self->_producing_c_producing_busy = false;
+      }
+      tag_t _newest = NEVER_TAG;
+      if (lf_is_present(c_producing._busy) && lf_tag_compare(c_producing._busy->value, _newest) > 0) {
+        _newest = c_producing._busy->value;
+      }
+      if (self->_producing_pending.slot == SYSMLC_HOLDING && lf_tag_compare(_newest, self->_producing_pending.tag) > 0) {
+        throw("MillingWorkcell::MillingWorkcellBehavior: a substate of producing accepted an event that arrived after an event retained for producing; reordering overlapping events is not supported");
+      }
+      if (!(self->_producing_c_producing_busy) && self->_producing_pending.slot == SYSMLC_HOLDING) {
+        int _key = self->_producing_pending.key;
+        tag_t _tag = self->_producing_pending.tag;
+        sysmlc_payload_t _payload = self->_producing_pending.value;
+        self->_producing_pending.slot = SYSMLC_OPEN;
+        if (_key == 4) {
+          self->_producing_sel = (sysmlc_selection_t){ .state = SYSMLC_SELECTED, .key = 2 };
+          lf_set(c_producing._exit, (true));
+          lf_set_mode(paused);
+          self->producing_fired = true;
+          self->_producing_pending.slot = SYSMLC_CLOSED;
+        } else if (_key == 5) {
+          self->_producing_sel = (sysmlc_selection_t){ .state = SYSMLC_SELECTED, .key = 3 };
+          lf_set(c_producing._exit, (true));
+          lf_set_mode(emergencyStop);
+          self->producing_fired = true;
+          self->_producing_pending.slot = SYSMLC_CLOSED;
+        }
+      }
+    =}
+    reaction(c_producing.exit_0) c_producing._busy -> reset(faultRecovery) {=
+      tag_t _newest = NEVER_TAG;
+      if (lf_is_present(c_producing._busy) && lf_tag_compare(c_producing._busy->value, _newest) > 0) {
+        _newest = c_producing._busy->value;
+      }
+      if (self->_producing_pending.slot == SYSMLC_HOLDING && lf_tag_compare(_newest, self->_producing_pending.tag) > 0) {
+        throw("MillingWorkcell::MillingWorkcellBehavior: a substate of producing accepted an event that arrived after an event retained for producing; reordering overlapping events is not supported");
+      }
+      lf_set_mode(faultRecovery);
+      self->_producing_pending.slot = SYSMLC_CLOSED;
+    =}
+    reaction(c_producing._exited) {=
+      if (self->_producing_sel.state != SYSMLC_IDLE) {
+        if (self->_producing_sel.state == SYSMLC_SELECTED) {
+          int _key = self->_producing_sel.key;
+          sysmlc_payload_t _payload = self->_producing_sel.value;
+          if (_key == 2) {
+            LF_DEBUG(ENV, "%s", "exited MillingWorkcell.producing");
+          } else if (_key == 3) {
+            LF_DEBUG(ENV, "%s", "exited MillingWorkcell.producing");
+          }
+        } else {
+          LF_DEBUG(ENV, "%s", "exited MillingWorkcell.producing");
+        }
+        self->_producing_sel.state = SYSMLC_IDLE;
+      }
+    =}
+    reaction(c_producing.exit_0_done) {=
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcell.producing");
+    =}
+  }
+}
+
+reactor MillingWorkcellTester {
+  input BatchReport: milling_workcell_batch_report_t
+  output current_state: {= const char* =}
+  output PowerOn: bool
+  output StartBatch: bool
+  state verdict: int32_t = {= 0 =}
+  state batchWait_fired: bool = {= false =}
+  reset state _entered: tag_t = {= NEVER_TAG =}
+  reaction(startup) {=
+    if (!(self->verdict == 0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcellTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"MillingWorkcell::MillingWorkcellTest\"}");
+      exit(1);
+    }
+  =}
+  initial mode powerWait {
+    timer t_powerWait(100 msec)
+    reaction(startup) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcellTester.powerWait");
+        lf_set(current_state, ("powerWait"));
+      }
+    =}
+    reaction(reset) -> current_state {=
+      if (lf_tag_compare(self->_entered, env->scheduler->current_tag(env->scheduler)) != 0) {
+        self->_entered = env->scheduler->current_tag(env->scheduler);
+        LF_DEBUG(ENV, "%s", "entered MillingWorkcellTester.powerWait");
+        lf_set(current_state, ("powerWait"));
+      }
+    =}
+    reaction(t_powerWait) -> reset(startWait), PowerOn {=
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcellTester.powerWait");
+      if (lf_is_present(PowerOn)) {
+        throw("multiple modeled events on LF port PowerOn at the same tag; event coalescing is not supported");
+      }
+      lf_set(PowerOn, (true));
+      lf_set_mode(startWait);
+    =}
+  }
+  mode startWait {
+    timer t_startWait(1100 msec)
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcellTester.startWait");
+      lf_set(current_state, ("startWait"));
+    =}
+    reaction(t_startWait) -> reset(batchWait), StartBatch {=
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcellTester.startWait");
+      if (lf_is_present(StartBatch)) {
+        throw("multiple modeled events on LF port StartBatch at the same tag; event coalescing is not supported");
+      }
+      lf_set(StartBatch, (true));
+      lf_set_mode(batchWait);
+    =}
+  }
+  mode batchWait {
+    timer t_batchWait(20 sec)
+    reaction(reset) -> current_state {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcellTester.batchWait");
+      lf_set(current_state, ("batchWait"));
+      self->batchWait_fired = false;
+    =}
+    reaction(BatchReport) -> reset(done) {=
+      if (!self->batchWait_fired) {
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcellTester.batchWait");
+        lf_set_mode(done);
+        self->batchWait_fired = true;
+      }
+    =}
+    reaction(t_batchWait) -> reset(fail) {=
+      if (!self->batchWait_fired) {
+        LF_DEBUG(ENV, "%s", "exited MillingWorkcellTester.batchWait");
+        lf_set_mode(fail);
+        self->batchWait_fired = true;
+      }
+    =}
+  }
+  mode fail {
+    reaction(reset) -> current_state, reset(done) {=
+      LF_DEBUG(ENV, "%s", "entered MillingWorkcellTester.fail");
+      lf_set(current_state, ("fail"));
+      self->verdict = 1;
+      if (!(self->verdict == 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"MillingWorkcellTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"MillingWorkcell::MillingWorkcellTest\"}");
+        exit(1);
+      }
+      LF_DEBUG(ENV, "%s", "exited MillingWorkcellTester.fail");
+      lf_set_mode(done);
+    =}
+  }
+  mode done {
+    reaction(reset) -> current_state {=
+      lf_set(current_state, ("done"));
+    =}
+  }
+}
+
+@platform("native")
+@fast(true)
+@logging("ERROR")
+main reactor {
+  plant = new MillingWorkcell()
+  tb = new MillingWorkcellTester()
+  plant.BatchReport -> tb.BatchReport
+  tb.PowerOn -> plant.PowerOn
+  tb.StartBatch -> plant.StartBatch
+}

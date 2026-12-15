@@ -392,7 +392,6 @@ reactor ChargingStationTester {
   mode done {
     reaction(reset, startup) -> current_state {=
       current_state.set("done")
-      request_stop()
     =}
   }
 }

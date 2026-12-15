@@ -1,0 +1,64 @@
+@startuml
+title ChargingStationBehavior
+state "ChargingStationBehavior" as ChargingStationBehavior {
+  [*] --> idle
+  state "idle" as idle {
+    idle --> handshake : 1:PlugIn [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "handshake" as handshake {
+    [*] --> handshakecheckCable
+    handshake --> authorizing : ['handshake' in _sysmlc_quake_completions]
+    state "handshake::checkCable" as handshakecheckCable {
+      handshakecheckCable : **entry** / _n_handshake__checkCable = _n_handshake__checkCable + 1; send('_tick_handshake__checkCable_t1', n=_n_handshake__checkCable, delay=0.3, _sysmlc_tick=('handshake::checkCable', '_n_handshake__checkCable'))
+      handshakecheckCable --> handshakelockConnector : 1:_tick_handshake__checkCable_t1 [event.n == _n_handshake__checkCable]
+    }
+    state "handshake::lockConnector" as handshakelockConnector {
+      handshakelockConnector : **entry** / _n_handshake__lockConnector = _n_handshake__lockConnector + 1; send('_tick_handshake__lockConnector_t1', n=_n_handshake__lockConnector, delay=0.4, _sysmlc_tick=('handshake::lockConnector', '_n_handshake__lockConnector'))
+    }
+    handshakelockConnector --> [*] : 1:_tick_handshake__lockConnector_t1 [event.n == _n_handshake__lockConnector]
+  }
+  state "authorizing" as authorizing {
+    authorizing : **entry** / _n_authorizing = _n_authorizing + 1; send('_tick_authorizing_t1', n=_n_authorizing, delay=authTimeout, _sysmlc_tick=('authorizing', '_n_authorizing'))
+    authorizing --> rampUp : 3:AuthResult [getattr(event, '_sysmlc_via', 'commPort') == 'commPort' and (_sysmlc_payload_of(event).code == 1)] / authRetries = 0
+    authorizing --> authRetry : 2:AuthResult [getattr(event, '_sysmlc_via', 'commPort') == 'commPort' and (_sysmlc_payload_of(event).code != 1)]
+    authorizing --> authRetry : 1:_tick_authorizing_t1 [event.n == _n_authorizing]
+  }
+  state "authRetry" as authRetry {
+    authRetry : **entry** / _a_authRetry = 1 if (authRetries < maxAuthRetries) else 2 if (authRetries >= maxAuthRetries) else 0
+    authRetry --> authorizing : 1:[_a_authRetry == 1] / authRetries = authRetries + 1
+    authRetry --> faulted : [_a_authRetry == 2] / authRetries = authRetries + 1
+  }
+  state "rampUp" as rampUp {
+    rampUp : **entry** / _n_rampUp = _n_rampUp + 1; send('_tick_rampUp_t1', n=_n_rampUp, delay=1.0, _sysmlc_tick=('rampUp', '_n_rampUp')); _a_rampUp = 1 if (sessionEnergy >= targetEnergy * 0.2) else 0
+    rampUp --> rampUp : 2:_tick_rampUp_t1 [event.n == _n_rampUp] / sessionEnergy = min(sessionEnergy + rampRate, targetEnergy); temperature = temperature + 3.0
+    rampUp --> bulk : [_a_rampUp == 1]
+    rampUp --> finishing : 1:StopRequest [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "bulk" as bulk {
+    bulk : **entry** / _n_bulk = _n_bulk + 1; send('_tick_bulk_t1', n=_n_bulk, delay=1.0, _sysmlc_tick=('bulk', '_n_bulk')); _a_bulk = 1 if (temperature >= tempLimit) else 2 if (sessionEnergy >= targetEnergy * 0.9) else 0
+    bulk --> bulk : 2:_tick_bulk_t1 [event.n == _n_bulk] / sessionEnergy = min(sessionEnergy + bulkRate, targetEnergy); temperature = temperature + 5.0
+    bulk --> cooling : 1:[_a_bulk == 1]
+    bulk --> topOff : [_a_bulk == 2]
+    bulk --> finishing : 1:StopRequest [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "cooling" as cooling {
+    cooling : **entry** / _n_cooling = _n_cooling + 1; send('_tick_cooling_t1', n=_n_cooling, delay=1.0, _sysmlc_tick=('cooling', '_n_cooling')); _a_cooling = 1 if (temperature <= coolThreshold) else 0
+    cooling --> cooling : 2:_tick_cooling_t1 [event.n == _n_cooling] / temperature = max(temperature - 8.0, 25.0)
+    cooling --> bulk : [_a_cooling == 1]
+    cooling --> finishing : 1:StopRequest [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "topOff" as topOff {
+    topOff : **entry** / _n_topOff = _n_topOff + 1; send('_tick_topOff_t1', n=_n_topOff, delay=1.0, _sysmlc_tick=('topOff', '_n_topOff')); _a_topOff = 1 if (sessionEnergy >= targetEnergy) else 0
+    topOff --> topOff : 2:_tick_topOff_t1 [event.n == _n_topOff] / sessionEnergy = min(sessionEnergy + topOffRate, targetEnergy); temperature = max(temperature - 1.0, 25.0)
+    topOff --> finishing : [_a_topOff == 1]
+    topOff --> finishing : 1:StopRequest [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "finishing" as finishing {
+    finishing : **entry** / _n_finishing = _n_finishing + 1; send('_tick_finishing_t1', n=_n_finishing, delay=0.5, _sysmlc_tick=('finishing', '_n_finishing'))
+    finishing --> idle : 1:_tick_finishing_t1 [event.n == _n_finishing] / totalEnergy = totalEnergy + sessionEnergy; sessions = sessions + 1; _sysmlc_route("SessionReport", "commPort", _sysmlc_payload=_sysmlc_new_SessionReport(energy=sessionEnergy, sessions=sessions)); sessionEnergy = 0.0
+  }
+  state "faulted" as faulted {
+    faulted --> idle : 1:Reset [getattr(event, '_sysmlc_via', 'commPort') == 'commPort'] / authRetries = 0
+  }
+}
+@enduml

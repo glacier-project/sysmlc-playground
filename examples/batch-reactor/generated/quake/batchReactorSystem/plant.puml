@@ -1,0 +1,64 @@
+@startuml
+title BatchReactorBehavior
+state "BatchReactorBehavior" as BatchReactorBehavior {
+  [*] --> idle
+  state "idle" as idle {
+    idle --> filling : 1:StartRecipe [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "filling" as filling {
+    filling : **entry** / _n_filling = _n_filling + 1; send('_tick_filling_t1', n=_n_filling, delay=sampleTime, _sysmlc_tick=('filling', '_n_filling')); _a_filling = 1 if (level >= targetLevel) else 0
+    filling --> filling : 2:_tick_filling_t1 [event.n == _n_filling] / level = min(level + inflowRate, tankCapacity)
+    filling --> heating : [_a_filling == 1]
+    filling --> draining : 1:Abort [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "heating" as heating {
+    heating : **entry** / _n_heating = _n_heating + 1; send('_tick_heating_t1', n=_n_heating, delay=sampleTime, _sysmlc_tick=('heating', '_n_heating')); _a_heating = 1 if (temperature >= targetTemp) else 0
+    heating --> heating : 2:_tick_heating_t1 [event.n == _n_heating] / temperature = min(temperature + heatRate, 150.0)
+    heating --> reacting : [_a_heating == 1]
+    heating --> draining : 1:Abort [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "reacting" as reacting {
+    reacting --> cooling : ['reacting' in _sysmlc_quake_completions]
+    reacting --> venting : 1:Abort [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+    state "reacting::agitation" as reactingagitation {
+      [*] --> reactingagitationstirring
+      state "reacting::agitation::stirring" as reactingagitationstirring {
+        reactingagitationstirring : **entry** / _n_reacting__agitation__stirring = _n_reacting__agitation__stirring + 1; send('_tick_reacting__agitation__stirring_t1', n=_n_reacting__agitation__stirring, delay=1.5, _sysmlc_tick=('reacting::agitation::stirring', '_n_reacting__agitation__stirring'))
+        reactingagitationstirring --> reactingagitationsettling : 1:_tick_reacting__agitation__stirring_t1 [event.n == _n_reacting__agitation__stirring]
+      }
+      state "reacting::agitation::settling" as reactingagitationsettling {
+        reactingagitationsettling : **entry** / _n_reacting__agitation__settling = _n_reacting__agitation__settling + 1; send('_tick_reacting__agitation__settling_t1', n=_n_reacting__agitation__settling, delay=1.0, _sysmlc_tick=('reacting::agitation::settling', '_n_reacting__agitation__settling'))
+      }
+      reactingagitationsettling --> [*] : 1:_tick_reacting__agitation__settling_t1 [event.n == _n_reacting__agitation__settling]
+    }
+    --
+    state "reacting::ventWatch" as reactingventWatch {
+      [*] --> reactingventWatchwatching
+      state "reacting::ventWatch::watching" as reactingventWatchwatching {
+        reactingventWatchwatching : **entry** / _n_reacting__ventWatch__watching = _n_reacting__ventWatch__watching + 1; send('_tick_reacting__ventWatch__watching_t1', n=_n_reacting__ventWatch__watching, delay=3.0, _sysmlc_tick=('reacting::ventWatch::watching', '_n_reacting__ventWatch__watching'))
+        reactingventWatchwatching --> reactingventWatchoverpressure : 2:PressureReading [_sysmlc_payload_of(event).bar >= 9.0]
+      }
+      state "reacting::ventWatch::overpressure" as reactingventWatchoverpressure {
+        reactingventWatchoverpressure : **entry** / _a_reacting__ventWatch__overpressure = 1 if (True) else 0
+        reactingventWatchoverpressure --> venting : [_a_reacting__ventWatch__overpressure == 1]
+      }
+      reactingventWatchwatching --> [*] : 1:_tick_reacting__ventWatch__watching_t1 [event.n == _n_reacting__ventWatch__watching]
+    }
+  }
+  state "venting" as venting {
+    venting : **entry** / _n_venting = _n_venting + 1; send('_tick_venting_t1', n=_n_venting, delay=1.5, _sysmlc_tick=('venting', '_n_venting'))
+    venting --> cooling : 1:_tick_venting_t1 [event.n == _n_venting] / vented = vented + 1; temperature = temperature - 10.0
+  }
+  state "cooling" as cooling {
+    cooling : **entry** / _n_cooling = _n_cooling + 1; send('_tick_cooling_t1', n=_n_cooling, delay=sampleTime, _sysmlc_tick=('cooling', '_n_cooling')); _a_cooling = 1 if (temperature <= 40.0) else 0
+    cooling --> cooling : 1:_tick_cooling_t1 [event.n == _n_cooling] / temperature = max(temperature - coolRate, 20.0)
+    cooling --> draining : [_a_cooling == 1]
+  }
+  state "draining" as draining {
+    draining : **entry** / _n_draining = _n_draining + 1; send('_tick_draining_t1', n=_n_draining, delay=sampleTime, _sysmlc_tick=('draining', '_n_draining')); _a_draining = 1 if (level <= 0.0 and batches + 1 >= batchTarget) else 2 if (level <= 0.0 and batches + 1 < batchTarget) else 0
+    draining --> draining : 1:_tick_draining_t1 [event.n == _n_draining] / level = max(level - drainRate, 0.0)
+    draining --> filling : [_a_draining == 2] / batches = batches + 1; _sysmlc_route("BatchDone", "commPort", _sysmlc_payload=_sysmlc_new_BatchDone(count=batches))
+  }
+  draining --> [*] : 1:[_a_draining == 1] / batches = batches + 1; _sysmlc_route("BatchDone", "commPort", _sysmlc_payload=_sysmlc_new_BatchDone(count=batches))
+}
+@enduml

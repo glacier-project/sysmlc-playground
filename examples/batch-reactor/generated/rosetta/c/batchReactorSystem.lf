@@ -1,0 +1,645 @@
+target C {
+  fast: true,
+  files: ["batchReactorSystem_types.h"],
+}
+
+preamble {=
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include <math.h>
+  #include "batchReactorSystem_types.h"
+  typedef enum { SYSMLC_CLOSED, SYSMLC_OPEN, SYSMLC_HOLDING } sysmlc_slot_t;
+  typedef struct { sysmlc_slot_t slot; int key; tag_t tag; sysmlc_payload_t value; } sysmlc_pending_t;
+  typedef enum { SYSMLC_IDLE, SYSMLC_ANCESTOR, SYSMLC_SELECTED } sysmlc_selection_state_t;
+  typedef struct { sysmlc_selection_state_t state; int key; sysmlc_payload_t value; } sysmlc_selection_t;
+  typedef enum { SYSMLC_DECLINED, SYSMLC_HELD, SYSMLC_ACCEPTED } sysmlc_outcome_t;
+  typedef struct { sysmlc_outcome_t outcome; tag_t tag; } sysmlc_consumption_t;
+  typedef struct { bool active; tag_t tag; sysmlc_payload_t value; } sysmlc_wait_t;
+=}
+
+reactor BatchReactor_reacting_agitation {
+  input _entry_order: bool
+  input _exit: bool
+  output completed: bool
+  output current_state: string
+  output _busy: tag_t
+  output _settled: bool
+  output _exited: bool
+  reset state _active: int = {= 0 =}
+  reset state _exit_requested: bool = {= false =}
+  initial mode stirring {
+    timer t_stirring(1500 msec)
+    reaction(reset, startup) _entry_order -> current_state, _busy, _settled {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactor.stirring");
+      lf_set(current_state, ("reacting.agitation.stirring"));
+      self->_active = 2;
+      self->_exit_requested = false;
+      lf_set(_settled, (true));
+    =}
+    reaction(t_stirring) -> reset(settling), _exited, _busy {=
+      LF_PRINT_DEBUG("%s", "exited BatchReactor.stirring");
+      lf_set_mode(settling);
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+      lf_set(_busy, (_busy->is_present && lf_tag_compare(_busy->value, lf_tag()) > 0 ? _busy->value : lf_tag()));
+    =}
+  }
+  mode settling {
+    timer t_settling(1 sec)
+    reaction(reset, startup) _entry_order -> current_state, _busy, _settled {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactor.settling");
+      lf_set(current_state, ("reacting.agitation.settling"));
+      self->_active = 3;
+      self->_exit_requested = false;
+      lf_set(_settled, (true));
+    =}
+    reaction(t_settling) -> reset(done), _exited, _busy {=
+      LF_PRINT_DEBUG("%s", "exited BatchReactor.settling");
+      lf_set_mode(done);
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+      lf_set(_busy, (_busy->is_present && lf_tag_compare(_busy->value, lf_tag()) > 0 ? _busy->value : lf_tag()));
+    =}
+  }
+  mode done {
+    reaction(reset, startup) _entry_order -> current_state, completed, _busy, _settled {=
+      lf_set(current_state, ("reacting.agitation.done"));
+      lf_set(completed, (true));
+      self->_active = 0;
+      lf_set(_settled, (true));
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self->_exit_requested = true;
+    if (self->_active == 2) {
+      LF_PRINT_DEBUG("%s", "exited BatchReactor.stirring");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 3) {
+      LF_PRINT_DEBUG("%s", "exited BatchReactor.settling");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 0) {
+      lf_set(_exited, (true));
+      self->_exit_requested = false;
+    }
+  =}
+}
+
+reactor BatchReactor_reacting_ventWatch {
+  input PressureReading: batch_reactor_pressure_reading_t
+  input _entry_order: bool
+  input _exit: bool
+  output completed: bool
+  output current_state: string
+  output exit_0: bool
+  output exit_0_done: bool
+  output _busy: tag_t
+  output _settled: bool
+  output _exited: bool
+  reset state watching_fired: bool = {= false =}
+  reset state _active: int = {= 0 =}
+  reset state _exit_requested: bool = {= false =}
+  initial mode watching {
+    timer t_watching(3 sec)
+    reaction(reset, startup) _entry_order -> current_state, _busy, _settled {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactor.watching");
+      lf_set(current_state, ("reacting.ventWatch.watching"));
+      self->_active = 4;
+      self->_exit_requested = false;
+      self->watching_fired = false;
+      lf_set(_settled, (true));
+    =}
+    reaction(PressureReading) -> reset(overpressure), _exited, _busy {=
+      if (!self->watching_fired) {
+        if (PressureReading->value.bar >= 9.0) {
+          LF_PRINT_DEBUG("%s", "exited BatchReactor.watching");
+          lf_set_mode(overpressure);
+          self->_active = 0;
+          if (self->_exit_requested) {
+            lf_set(_exited, (true));
+            self->_exit_requested = false;
+          }
+          self->watching_fired = true;
+          lf_set(_busy, (_busy->is_present && lf_tag_compare(_busy->value, lf_tag()) > 0 ? _busy->value : lf_tag()));
+        }
+      }
+    =}
+    reaction(t_watching) -> reset(done), _exited, _busy {=
+      if (!self->watching_fired) {
+        LF_PRINT_DEBUG("%s", "exited BatchReactor.watching");
+        lf_set_mode(done);
+        self->_active = 0;
+        if (self->_exit_requested) {
+          lf_set(_exited, (true));
+          self->_exit_requested = false;
+        }
+        self->watching_fired = true;
+        lf_set(_busy, (_busy->is_present && lf_tag_compare(_busy->value, lf_tag()) > 0 ? _busy->value : lf_tag()));
+      }
+    =}
+  }
+  mode overpressure {
+    reaction(reset, startup) _entry_order -> current_state, exit_0, exit_0_done, _exited, _busy, _settled {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactor.overpressure");
+      lf_set(current_state, ("reacting.ventWatch.overpressure"));
+      self->_active = 5;
+      self->_exit_requested = false;
+      LF_PRINT_DEBUG("%s", "exited BatchReactor.overpressure");
+      lf_set(exit_0, (true));
+      lf_set(exit_0_done, (true));
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+      lf_set(_busy, (_busy->is_present && lf_tag_compare(_busy->value, NEVER_TAG) > 0 ? _busy->value : NEVER_TAG));
+    =}
+  }
+  mode done {
+    reaction(reset, startup) _entry_order -> current_state, completed, _busy, _settled {=
+      lf_set(current_state, ("reacting.ventWatch.done"));
+      lf_set(completed, (true));
+      self->_active = 0;
+      lf_set(_settled, (true));
+    =}
+  }
+  reaction(_exit) -> _exited {=
+    self->_exit_requested = true;
+    if (self->_active == 4) {
+      LF_PRINT_DEBUG("%s", "exited BatchReactor.watching");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 5) {
+      LF_PRINT_DEBUG("%s", "exited BatchReactor.overpressure");
+      self->_active = 0;
+      if (self->_exit_requested) {
+        lf_set(_exited, (true));
+        self->_exit_requested = false;
+      }
+    } else if (self->_active == 0) {
+      lf_set(_exited, (true));
+      self->_exit_requested = false;
+    }
+  =}
+}
+
+reactor BatchReactor(tankCapacity: double = {= 100.0 =}, targetLevel: double = {= 60.0 =}, targetTemp: double = {= 85.0 =}, batchTarget: int32_t = {= 2 =}, inflowRate: double = {= 20.0 =}, heatRate: double = {= 12.0 =}, coolRate: double = {= 15.0 =}, drainRate: double = {= 30.0 =}) {
+  input StartRecipe: bool
+  input Abort: bool
+  input PressureReading: batch_reactor_pressure_reading_t
+  output current_state: string
+  output BatchDone: batch_reactor_batch_done_t
+  state sampleTime: double = {= 1.0 =}
+  state level: double = {= 0.0 =}
+  state temperature: double = {= 20.0 =}
+  state batches: int32_t = {= 0 =}
+  state vented: int32_t = {= 0 =}
+  state filling_fired: bool = {= false =}
+  state _after_filling_act_due: instant_t = {= NEVER =}
+  state heating_fired: bool = {= false =}
+  state _after_heating_act_due: instant_t = {= NEVER =}
+  reset state reacting_agitation_done: bool = {= false =}
+  reset state reacting_ventWatch_done: bool = {= false =}
+  state _reacting_c_agitation_busy: bool = {= false =}
+  state _reacting_c_ventWatch_busy: bool = {= false =}
+  state _reacting_pending: sysmlc_pending_t = {= (sysmlc_pending_t){ 0 } =}
+  state _reacting_sel: sysmlc_selection_t = {= (sysmlc_selection_t){ 0 } =}
+  state cooling_fired: bool = {= false =}
+  state _after_cooling_act_due: instant_t = {= NEVER =}
+  state draining_fired: bool = {= false =}
+  state _after_draining_act_due: instant_t = {= NEVER =}
+  reaction(startup) {=
+    if (!(self->level >= 0.0 && self->level <= self->tankCapacity)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"BatchReactor\",\"check_id\":0,\"scope\":\"\",\"name\":\"levelInTank\",\"behavior\":\"BatchReactor::BatchReactorBehavior\"}");
+      exit(1);
+    }
+    if (!(self->temperature >= 0.0 && self->temperature <= 150.0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"BatchReactor\",\"check_id\":1,\"scope\":\"\",\"name\":\"tempBounded\",\"behavior\":\"BatchReactor::BatchReactorBehavior\"}");
+      exit(1);
+    }
+    if (!(self->batches >= 0 && self->vented >= 0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"BatchReactor\",\"check_id\":2,\"scope\":\"\",\"name\":\"productionCounts\",\"behavior\":\"BatchReactor::BatchReactorBehavior\"}");
+      exit(1);
+    }
+  =}
+  initial mode idle {
+    reaction(reset, startup) -> current_state {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactor.idle");
+      lf_set(current_state, ("idle"));
+    =}
+    reaction(StartRecipe) -> reset(filling) {=
+      LF_PRINT_DEBUG("%s", "exited BatchReactor.idle");
+      lf_set_mode(filling);
+    =}
+  }
+  mode filling {
+    logical action after_filling_act
+    reaction(reset, startup) -> current_state, after_filling_act, reset(heating) {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactor.filling");
+      lf_set(current_state, ("filling"));
+      interval_t _after_ns = (interval_t)((self->sampleTime) * 1e9);
+      lf_schedule(after_filling_act, _after_ns);
+      self->_after_filling_act_due = lf_time_logical_elapsed() + _after_ns;
+      self->filling_fired = false;
+      if (self->level >= self->targetLevel) {
+        LF_PRINT_DEBUG("%s", "exited BatchReactor.filling");
+        lf_set_mode(heating);
+        self->filling_fired = true;
+      }
+    =}
+    reaction(after_filling_act) -> reset(filling) {=
+      if (!self->filling_fired) {
+        if (lf_time_logical_elapsed() == self->_after_filling_act_due) {
+          self->_after_filling_act_due = NEVER;
+          LF_PRINT_DEBUG("%s", "exited BatchReactor.filling");
+          self->level = fmin(self->level + self->inflowRate, self->tankCapacity);
+          if (!(self->level >= 0.0 && self->level <= self->tankCapacity)) {
+            fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"BatchReactor\",\"check_id\":0,\"scope\":\"\",\"name\":\"levelInTank\",\"behavior\":\"BatchReactor::BatchReactorBehavior\"}");
+            exit(1);
+          }
+          lf_set_mode(filling);
+          self->filling_fired = true;
+        }
+      }
+    =}
+    reaction(Abort) -> reset(draining) {=
+      if (!self->filling_fired) {
+        LF_PRINT_DEBUG("%s", "exited BatchReactor.filling");
+        lf_set_mode(draining);
+        self->filling_fired = true;
+      }
+    =}
+  }
+  mode heating {
+    logical action after_heating_act
+    reaction(reset, startup) -> current_state, after_heating_act, reset(reacting) {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactor.heating");
+      lf_set(current_state, ("heating"));
+      interval_t _after_ns = (interval_t)((self->sampleTime) * 1e9);
+      lf_schedule(after_heating_act, _after_ns);
+      self->_after_heating_act_due = lf_time_logical_elapsed() + _after_ns;
+      self->heating_fired = false;
+      if (self->temperature >= self->targetTemp) {
+        LF_PRINT_DEBUG("%s", "exited BatchReactor.heating");
+        lf_set_mode(reacting);
+        self->heating_fired = true;
+      }
+    =}
+    reaction(after_heating_act) -> reset(heating) {=
+      if (!self->heating_fired) {
+        if (lf_time_logical_elapsed() == self->_after_heating_act_due) {
+          self->_after_heating_act_due = NEVER;
+          LF_PRINT_DEBUG("%s", "exited BatchReactor.heating");
+          self->temperature = fmin(self->temperature + self->heatRate, 150.0);
+          if (!(self->temperature >= 0.0 && self->temperature <= 150.0)) {
+            fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"BatchReactor\",\"check_id\":1,\"scope\":\"\",\"name\":\"tempBounded\",\"behavior\":\"BatchReactor::BatchReactorBehavior\"}");
+            exit(1);
+          }
+          lf_set_mode(heating);
+          self->heating_fired = true;
+        }
+      }
+    =}
+    reaction(Abort) -> reset(draining) {=
+      if (!self->heating_fired) {
+        LF_PRINT_DEBUG("%s", "exited BatchReactor.heating");
+        lf_set_mode(draining);
+        self->heating_fired = true;
+      }
+    =}
+  }
+  mode reacting {
+    c_agitation = new BatchReactor_reacting_agitation()
+    c_ventWatch = new BatchReactor_reacting_ventWatch()
+    PressureReading -> c_ventWatch.PressureReading
+    reaction(reset, startup) -> current_state, c_agitation._entry_order, c_ventWatch._entry_order {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactor.reacting");
+      lf_set(current_state, ("reacting"));
+      self->reacting_agitation_done = false;
+      self->reacting_ventWatch_done = false;
+      self->_reacting_sel.state = SYSMLC_IDLE;
+      self->_reacting_c_agitation_busy = true;
+      self->_reacting_c_ventWatch_busy = true;
+      self->_reacting_pending.slot = SYSMLC_OPEN;
+    =}
+    reaction(Abort) c_agitation._busy, c_ventWatch._busy -> c_agitation._exit, reset(venting) {=
+      tag_t _tag = lf_tag();
+      if ((self->_reacting_c_agitation_busy || self->_reacting_c_ventWatch_busy) || c_agitation._busy->is_present || c_ventWatch._busy->is_present) {
+        if (self->_reacting_pending.slot == SYSMLC_HOLDING) {
+          lf_print_error_and_exit("%s", "BatchReactor::BatchReactorBehavior: signal Abort arrived at state reacting while an earlier event is retained until its substates settle; overlapping retained events are not supported");
+        }
+        self->_reacting_pending = (sysmlc_pending_t){ .slot = SYSMLC_HOLDING, .key = 2, .tag = _tag };
+      } else {
+        if (self->_reacting_sel.state != SYSMLC_IDLE) {
+          lf_print_error_and_exit("%s", "BatchReactor::BatchReactorBehavior: competing departures of parallel state reacting at one tag are not supported");
+        }
+        self->_reacting_sel = (sysmlc_selection_t){ .state = SYSMLC_SELECTED, .key = 1 };
+        lf_set(c_agitation._exit, (true));
+        lf_set_mode(venting);
+        self->_reacting_pending.slot = SYSMLC_CLOSED;
+      }
+    =}
+    reaction(c_agitation.current_state) -> current_state {=
+      lf_set(current_state, (c_agitation.current_state->value));
+    =}
+    reaction(c_ventWatch.current_state) -> current_state {=
+      lf_set(current_state, (c_ventWatch.current_state->value));
+    =}
+    reaction(c_agitation.completed, c_ventWatch.completed) -> reset(cooling) {=
+      if (c_agitation.completed->is_present) {
+        self->reacting_agitation_done = true;
+      }
+      if (c_ventWatch.completed->is_present) {
+        self->reacting_ventWatch_done = true;
+      }
+      if (self->reacting_agitation_done && self->reacting_ventWatch_done) {
+        LF_PRINT_DEBUG("%s", "exited BatchReactor.reacting");
+        lf_set_mode(cooling);
+        self->_reacting_pending.slot = SYSMLC_CLOSED;
+      }
+    =}
+    reaction(c_agitation._busy, c_ventWatch._busy, c_agitation._settled, c_ventWatch._settled) -> c_agitation._exit, reset(venting) {=
+      if (c_agitation._busy->is_present) {
+        self->_reacting_c_agitation_busy = true;
+      } else if (c_agitation._settled->is_present) {
+        self->_reacting_c_agitation_busy = false;
+      }
+      if (c_ventWatch._busy->is_present) {
+        self->_reacting_c_ventWatch_busy = true;
+      } else if (c_ventWatch._settled->is_present) {
+        self->_reacting_c_ventWatch_busy = false;
+      }
+      tag_t _newest = NEVER_TAG;
+      if (c_agitation._busy->is_present && lf_tag_compare(c_agitation._busy->value, _newest) > 0) {
+        _newest = c_agitation._busy->value;
+      }
+      if (c_ventWatch._busy->is_present && lf_tag_compare(c_ventWatch._busy->value, _newest) > 0) {
+        _newest = c_ventWatch._busy->value;
+      }
+      if (self->_reacting_pending.slot == SYSMLC_HOLDING && lf_tag_compare(_newest, self->_reacting_pending.tag) > 0) {
+        lf_print_error_and_exit("%s", "BatchReactor::BatchReactorBehavior: a substate of reacting accepted an event that arrived after an event retained for reacting; reordering overlapping events is not supported");
+      }
+      if (!(self->_reacting_c_agitation_busy || self->_reacting_c_ventWatch_busy) && self->_reacting_pending.slot == SYSMLC_HOLDING) {
+        int _key = self->_reacting_pending.key;
+        tag_t _tag = self->_reacting_pending.tag;
+        sysmlc_payload_t _payload = self->_reacting_pending.value;
+        self->_reacting_pending.slot = SYSMLC_OPEN;
+        if (_key == 2) {
+          if (self->_reacting_sel.state != SYSMLC_IDLE) {
+            lf_print_error_and_exit("%s", "BatchReactor::BatchReactorBehavior: competing departures of parallel state reacting at one tag are not supported");
+          }
+          self->_reacting_sel = (sysmlc_selection_t){ .state = SYSMLC_SELECTED, .key = 1 };
+          lf_set(c_agitation._exit, (true));
+          lf_set_mode(venting);
+          self->_reacting_pending.slot = SYSMLC_CLOSED;
+        }
+      }
+    =}
+    reaction(c_ventWatch.exit_0) c_agitation._busy, c_ventWatch._busy -> reset(venting), c_agitation._exit {=
+      tag_t _newest = NEVER_TAG;
+      if (c_agitation._busy->is_present && lf_tag_compare(c_agitation._busy->value, _newest) > 0) {
+        _newest = c_agitation._busy->value;
+      }
+      if (c_ventWatch._busy->is_present && lf_tag_compare(c_ventWatch._busy->value, _newest) > 0) {
+        _newest = c_ventWatch._busy->value;
+      }
+      if (self->_reacting_pending.slot == SYSMLC_HOLDING && lf_tag_compare(_newest, self->_reacting_pending.tag) > 0) {
+        lf_print_error_and_exit("%s", "BatchReactor::BatchReactorBehavior: a substate of reacting accepted an event that arrived after an event retained for reacting; reordering overlapping events is not supported");
+      }
+      if (self->_reacting_sel.state != SYSMLC_IDLE) {
+        lf_print_error_and_exit("%s", "BatchReactor::BatchReactorBehavior: competing departures of parallel state reacting at one tag are not supported");
+      }
+      self->_reacting_sel = (sysmlc_selection_t){ .state = SYSMLC_SELECTED, .key = -1 };
+      lf_set_mode(venting);
+      self->_reacting_pending.slot = SYSMLC_CLOSED;
+      lf_set(c_agitation._exit, (true));
+    =}
+  }
+  mode venting {
+    timer t_venting(1500 msec)
+    reaction(reset, startup) -> current_state {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactor.venting");
+      lf_set(current_state, ("venting"));
+    =}
+    reaction(t_venting) -> reset(cooling) {=
+      LF_PRINT_DEBUG("%s", "exited BatchReactor.venting");
+      self->vented = self->vented + 1;
+      if (!(self->batches >= 0 && self->vented >= 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"BatchReactor\",\"check_id\":2,\"scope\":\"\",\"name\":\"productionCounts\",\"behavior\":\"BatchReactor::BatchReactorBehavior\"}");
+        exit(1);
+      }
+      self->temperature = self->temperature - 10.0;
+      if (!(self->temperature >= 0.0 && self->temperature <= 150.0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"BatchReactor\",\"check_id\":1,\"scope\":\"\",\"name\":\"tempBounded\",\"behavior\":\"BatchReactor::BatchReactorBehavior\"}");
+        exit(1);
+      }
+      lf_set_mode(cooling);
+    =}
+  }
+  mode cooling {
+    logical action after_cooling_act
+    reaction(reset, startup) -> current_state, after_cooling_act, reset(draining) {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactor.cooling");
+      lf_set(current_state, ("cooling"));
+      interval_t _after_ns = (interval_t)((self->sampleTime) * 1e9);
+      lf_schedule(after_cooling_act, _after_ns);
+      self->_after_cooling_act_due = lf_time_logical_elapsed() + _after_ns;
+      self->cooling_fired = false;
+      if (self->temperature <= 40.0) {
+        LF_PRINT_DEBUG("%s", "exited BatchReactor.cooling");
+        lf_set_mode(draining);
+        self->cooling_fired = true;
+      }
+    =}
+    reaction(after_cooling_act) -> reset(cooling) {=
+      if (!self->cooling_fired) {
+        if (lf_time_logical_elapsed() == self->_after_cooling_act_due) {
+          self->_after_cooling_act_due = NEVER;
+          LF_PRINT_DEBUG("%s", "exited BatchReactor.cooling");
+          self->temperature = fmax(self->temperature - self->coolRate, 20.0);
+          if (!(self->temperature >= 0.0 && self->temperature <= 150.0)) {
+            fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"BatchReactor\",\"check_id\":1,\"scope\":\"\",\"name\":\"tempBounded\",\"behavior\":\"BatchReactor::BatchReactorBehavior\"}");
+            exit(1);
+          }
+          lf_set_mode(cooling);
+          self->cooling_fired = true;
+        }
+      }
+    =}
+  }
+  mode draining {
+    logical action after_draining_act
+    reaction(reset, startup) -> current_state, after_draining_act, reset(done), reset(filling), BatchDone {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactor.draining");
+      lf_set(current_state, ("draining"));
+      interval_t _after_ns = (interval_t)((self->sampleTime) * 1e9);
+      lf_schedule(after_draining_act, _after_ns);
+      self->_after_draining_act_due = lf_time_logical_elapsed() + _after_ns;
+      self->draining_fired = false;
+      if (self->level <= 0.0 && self->batches + 1 >= self->batchTarget) {
+        LF_PRINT_DEBUG("%s", "exited BatchReactor.draining");
+        self->batches = self->batches + 1;
+        if (!(self->batches >= 0 && self->vented >= 0)) {
+          fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"BatchReactor\",\"check_id\":2,\"scope\":\"\",\"name\":\"productionCounts\",\"behavior\":\"BatchReactor::BatchReactorBehavior\"}");
+          exit(1);
+        }
+        if (BatchDone->is_present) {
+          lf_print_error_and_exit("%s", "multiple modeled events on LF port BatchDone at the same tag; event coalescing is not supported");
+        }
+        lf_set(BatchDone, ((batch_reactor_batch_done_t){ .count = self->batches }));
+        lf_set_mode(done);
+        self->draining_fired = true;
+      } else if (self->level <= 0.0 && self->batches + 1 < self->batchTarget) {
+        LF_PRINT_DEBUG("%s", "exited BatchReactor.draining");
+        self->batches = self->batches + 1;
+        if (!(self->batches >= 0 && self->vented >= 0)) {
+          fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"BatchReactor\",\"check_id\":2,\"scope\":\"\",\"name\":\"productionCounts\",\"behavior\":\"BatchReactor::BatchReactorBehavior\"}");
+          exit(1);
+        }
+        if (BatchDone->is_present) {
+          lf_print_error_and_exit("%s", "multiple modeled events on LF port BatchDone at the same tag; event coalescing is not supported");
+        }
+        lf_set(BatchDone, ((batch_reactor_batch_done_t){ .count = self->batches }));
+        lf_set_mode(filling);
+        self->draining_fired = true;
+      }
+    =}
+    reaction(after_draining_act) -> reset(draining) {=
+      if (!self->draining_fired) {
+        if (lf_time_logical_elapsed() == self->_after_draining_act_due) {
+          self->_after_draining_act_due = NEVER;
+          LF_PRINT_DEBUG("%s", "exited BatchReactor.draining");
+          self->level = fmax(self->level - self->drainRate, 0.0);
+          if (!(self->level >= 0.0 && self->level <= self->tankCapacity)) {
+            fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"BatchReactor\",\"check_id\":0,\"scope\":\"\",\"name\":\"levelInTank\",\"behavior\":\"BatchReactor::BatchReactorBehavior\"}");
+            exit(1);
+          }
+          lf_set_mode(draining);
+          self->draining_fired = true;
+        }
+      }
+    =}
+  }
+  mode done {
+    reaction(reset, startup) -> current_state {=
+      lf_set(current_state, ("done"));
+    =}
+  }
+  reaction(c_agitation._exited) -> c_ventWatch._exit {=
+    if (self->_reacting_sel.state != SYSMLC_IDLE) {
+      if (!self->reacting_agitation_done) {
+      }
+      lf_set(c_ventWatch._exit, (true));
+    }
+  =}
+  reaction(c_ventWatch._exited) {=
+    if (self->_reacting_sel.state != SYSMLC_IDLE) {
+      if (!self->reacting_ventWatch_done) {
+      }
+      if (self->_reacting_sel.state == SYSMLC_SELECTED) {
+        int _key = self->_reacting_sel.key;
+        sysmlc_payload_t _payload = self->_reacting_sel.value;
+        if (_key == -1) {
+          LF_PRINT_DEBUG("%s", "exited BatchReactor.reacting");
+        } else if (_key == 1) {
+          LF_PRINT_DEBUG("%s", "exited BatchReactor.reacting");
+        }
+      } else {
+        LF_PRINT_DEBUG("%s", "exited BatchReactor.reacting");
+      }
+      self->_reacting_sel.state = SYSMLC_IDLE;
+    }
+  =}
+}
+
+reactor BatchReactorTester {
+  input BatchDone: batch_reactor_batch_done_t
+  output current_state: string
+  output StartRecipe: bool
+  state verdict: int32_t = {= 0 =}
+  state batchWait_fired: bool = {= false =}
+  reaction(startup) {=
+    if (!(self->verdict == 0)) {
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"BatchReactorTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"BatchReactor::BatchReactorTest\"}");
+      exit(1);
+    }
+  =}
+  initial mode starting {
+    timer t_starting(200 msec)
+    reaction(reset, startup) -> current_state {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactorTester.starting");
+      lf_set(current_state, ("starting"));
+    =}
+    reaction(t_starting) -> reset(batchWait), StartRecipe {=
+      LF_PRINT_DEBUG("%s", "exited BatchReactorTester.starting");
+      if (StartRecipe->is_present) {
+        lf_print_error_and_exit("%s", "multiple modeled events on LF port StartRecipe at the same tag; event coalescing is not supported");
+      }
+      lf_set(StartRecipe, (true));
+      lf_set_mode(batchWait);
+    =}
+  }
+  mode batchWait {
+    timer t_batchWait(30 sec)
+    reaction(reset, startup) -> current_state {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactorTester.batchWait");
+      lf_set(current_state, ("batchWait"));
+      self->batchWait_fired = false;
+    =}
+    reaction(BatchDone) -> reset(done) {=
+      if (!self->batchWait_fired) {
+        LF_PRINT_DEBUG("%s", "exited BatchReactorTester.batchWait");
+        lf_set_mode(done);
+        self->batchWait_fired = true;
+      }
+    =}
+    reaction(t_batchWait) -> reset(fail) {=
+      if (!self->batchWait_fired) {
+        LF_PRINT_DEBUG("%s", "exited BatchReactorTester.batchWait");
+        lf_set_mode(fail);
+        self->batchWait_fired = true;
+      }
+    =}
+  }
+  mode fail {
+    reaction(reset, startup) -> current_state, reset(done) {=
+      LF_PRINT_DEBUG("%s", "entered BatchReactorTester.fail");
+      lf_set(current_state, ("fail"));
+      self->verdict = 1;
+      if (!(self->verdict == 0)) {
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"BatchReactorTester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"BatchReactor::BatchReactorTest\"}");
+        exit(1);
+      }
+      LF_PRINT_DEBUG("%s", "exited BatchReactorTester.fail");
+      lf_set_mode(done);
+    =}
+  }
+  mode done {
+    reaction(reset, startup) -> current_state {=
+      lf_set(current_state, ("done"));
+    =}
+  }
+}
+
+main reactor {
+  plant = new BatchReactor()
+  tb = new BatchReactorTester()
+  plant.BatchDone -> tb.BatchDone
+  tb.StartRecipe -> plant.StartRecipe
+}

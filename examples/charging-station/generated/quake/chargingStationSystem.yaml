@@ -1,0 +1,266 @@
+quake_system:
+  version: 1
+  name: chargingStationSystem
+  instances:
+  - name: plant
+    definition: ChargingStation
+    behavior: ChargingStation::ChargingStationBehavior
+    statechart:
+      name: ChargingStationBehavior
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 2}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nfrom ChargingStation_chargingStationSystem_types
+        import SessionReport\nfrom ChargingStation_chargingStationSystem_types import
+        SessionReport as _sysmlc_new_SessionReport\ndef _sysmlc_payload_of(event):\n\
+        \    from types import SimpleNamespace\n    if '_sysmlc_payload' in event.data:\n\
+        \        return event.data['_sysmlc_payload']\n    return SimpleNamespace(**event.data)\n\
+        targetEnergy = 22.0\nrampRate = 4.0\nbulkRate = 11.0\ntopOffRate = 3.0\ntempLimit
+        = 70.0\ncoolThreshold = 55.0\nmaxAuthRetries = 2\nauthTimeout = 2.0\nsessionEnergy
+        = 0.0\ntotalEnergy = 0.0\ntemperature = 30.0\nsessions = 0\nauthRetries =
+        0\n_n_authorizing = 0\n_n_rampUp = 0\n_n_bulk = 0\n_n_cooling = 0\n_n_topOff
+        = 0\n_n_finishing = 0\n_n_handshake__checkCable = 0\n_n_handshake__lockConnector
+        = 0\n_a_authRetry = 0\n_a_rampUp = 0\n_a_bulk = 0\n_a_cooling = 0\n_a_topOff
+        = 0"
+      root state:
+        name: ChargingStationBehavior
+        initial: idle
+        contract:
+        - always: '(sessionEnergy >= 0.0 and sessionEnergy <= targetEnergy and totalEnergy
+            >= 0.0) # sysmlc.constraint_id=0'
+        - always: '(temperature >= 0.0 and temperature <= tempLimit + 10.0) # sysmlc.constraint_id=1'
+        - always: '(authRetries >= 0 and authRetries <= maxAuthRetries + 1) # sysmlc.constraint_id=2'
+        states:
+        - name: idle
+          transitions:
+          - event: PlugIn
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: handshake
+            priority: high
+        - name: handshake
+          initial: handshake::checkCable
+          transitions:
+          - guard: "'handshake' in _sysmlc_quake_completions"
+            target: authorizing
+          states:
+          - name: handshake::checkCable
+            on entry: "_n_handshake__checkCable = _n_handshake__checkCable + 1\nsend('_tick_handshake__checkCable_t1',
+              n=_n_handshake__checkCable, delay=0.3, _sysmlc_tick=('handshake::checkCable',
+              '_n_handshake__checkCable'))"
+            transitions:
+            - event: _tick_handshake__checkCable_t1
+              guard: event.n == _n_handshake__checkCable
+              target: handshake::lockConnector
+              priority: high
+          - name: handshake::lockConnector
+            on entry: "_n_handshake__lockConnector = _n_handshake__lockConnector +
+              1\nsend('_tick_handshake__lockConnector_t1', n=_n_handshake__lockConnector,
+              delay=0.4, _sysmlc_tick=('handshake::lockConnector', '_n_handshake__lockConnector'))"
+            transitions:
+            - event: _tick_handshake__lockConnector_t1
+              guard: event.n == _n_handshake__lockConnector
+              target: handshake::done
+              priority: high
+          - name: handshake::done
+            type: final
+            on entry: _sysmlc_quake_completions.add('handshake')
+        - name: authorizing
+          on entry: "_n_authorizing = _n_authorizing + 1\nsend('_tick_authorizing_t1',
+            n=_n_authorizing, delay=authTimeout, _sysmlc_tick=('authorizing', '_n_authorizing'))"
+          transitions:
+          - event: AuthResult
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort' and 
+              (_sysmlc_payload_of(event).code == 1)
+            target: rampUp
+            action: authRetries = 0
+            priority: 3
+          - event: AuthResult
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort' and 
+              (_sysmlc_payload_of(event).code != 1)
+            target: authRetry
+            priority: 2
+          - event: _tick_authorizing_t1
+            guard: event.n == _n_authorizing
+            target: authRetry
+            priority: high
+        - name: authRetry
+          on entry: _a_authRetry = 1 if (authRetries < maxAuthRetries) else 2 if
+            (authRetries >= maxAuthRetries) else 0
+          transitions:
+          - guard: _a_authRetry == 1
+            target: authorizing
+            action: authRetries = authRetries + 1
+            priority: high
+          - guard: _a_authRetry == 2
+            target: faulted
+            action: authRetries = authRetries + 1
+        - name: rampUp
+          on entry: "_n_rampUp = _n_rampUp + 1\nsend('_tick_rampUp_t1', n=_n_rampUp,
+            delay=1.0, _sysmlc_tick=('rampUp', '_n_rampUp'))\n_a_rampUp = 1 if (sessionEnergy
+            >= targetEnergy * 0.2) else 0"
+          transitions:
+          - event: _tick_rampUp_t1
+            guard: event.n == _n_rampUp
+            target: rampUp
+            action: "sessionEnergy = min(sessionEnergy + rampRate, targetEnergy)\n\
+              temperature = temperature + 3.0"
+            priority: 2
+          - guard: _a_rampUp == 1
+            target: bulk
+          - event: StopRequest
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: finishing
+            priority: high
+        - name: bulk
+          on entry: "_n_bulk = _n_bulk + 1\nsend('_tick_bulk_t1', n=_n_bulk, delay=1.0,
+            _sysmlc_tick=('bulk', '_n_bulk'))\n_a_bulk = 1 if (temperature >= tempLimit)
+            else 2 if (sessionEnergy >= targetEnergy * 0.9) else 0"
+          transitions:
+          - event: _tick_bulk_t1
+            guard: event.n == _n_bulk
+            target: bulk
+            action: "sessionEnergy = min(sessionEnergy + bulkRate, targetEnergy)\n\
+              temperature = temperature + 5.0"
+            priority: 2
+          - guard: _a_bulk == 1
+            target: cooling
+            priority: high
+          - guard: _a_bulk == 2
+            target: topOff
+          - event: StopRequest
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: finishing
+            priority: high
+        - name: cooling
+          on entry: "_n_cooling = _n_cooling + 1\nsend('_tick_cooling_t1', n=_n_cooling,
+            delay=1.0, _sysmlc_tick=('cooling', '_n_cooling'))\n_a_cooling = 1 if
+            (temperature <= coolThreshold) else 0"
+          transitions:
+          - event: _tick_cooling_t1
+            guard: event.n == _n_cooling
+            target: cooling
+            action: temperature = max(temperature - 8.0, 25.0)
+            priority: 2
+          - guard: _a_cooling == 1
+            target: bulk
+          - event: StopRequest
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: finishing
+            priority: high
+        - name: topOff
+          on entry: "_n_topOff = _n_topOff + 1\nsend('_tick_topOff_t1', n=_n_topOff,
+            delay=1.0, _sysmlc_tick=('topOff', '_n_topOff'))\n_a_topOff = 1 if (sessionEnergy
+            >= targetEnergy) else 0"
+          transitions:
+          - event: _tick_topOff_t1
+            guard: event.n == _n_topOff
+            target: topOff
+            action: "sessionEnergy = min(sessionEnergy + topOffRate, targetEnergy)\n\
+              temperature = max(temperature - 1.0, 25.0)"
+            priority: 2
+          - guard: _a_topOff == 1
+            target: finishing
+          - event: StopRequest
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: finishing
+            priority: high
+        - name: finishing
+          on entry: "_n_finishing = _n_finishing + 1\nsend('_tick_finishing_t1', n=_n_finishing,
+            delay=0.5, _sysmlc_tick=('finishing', '_n_finishing'))"
+          transitions:
+          - event: _tick_finishing_t1
+            guard: event.n == _n_finishing
+            target: idle
+            action: "totalEnergy = totalEnergy + sessionEnergy\nsessions = sessions
+              + 1\n_sysmlc_route(\"SessionReport\", \"commPort\", _sysmlc_payload=_sysmlc_new_SessionReport(energy=sessionEnergy,
+              sessions=sessions))\nsessionEnergy = 0.0"
+            priority: high
+        - name: faulted
+          transitions:
+          - event: Reset
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: idle
+            action: authRetries = 0
+            priority: high
+  - name: tb
+    definition: ChargingStationTester
+    behavior: ChargingStation::ChargingStationTest
+    statechart:
+      name: ChargingStationTest
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nfrom ChargingStation_chargingStationSystem_types
+        import AuthResult, SessionReport\nfrom ChargingStation_chargingStationSystem_types
+        import AuthResult as _sysmlc_new_AuthResult\nverdict = 0\n_n_plugWait = 0\n\
+        _n_authDenyWait = 0\n_n_authGrantWait = 0\n_n_sessionWait = 0\n_a_fail = 0"
+      root state:
+        name: ChargingStationTest
+        initial: plugWait
+        contract:
+        - always: '(verdict == 0) # sysmlc.constraint_id=0'
+        states:
+        - name: plugWait
+          on entry: "_n_plugWait = _n_plugWait + 1\nsend('_tick_plugWait_t1', n=_n_plugWait,
+            delay=0.2, _sysmlc_tick=('plugWait', '_n_plugWait'))"
+          transitions:
+          - event: _tick_plugWait_t1
+            guard: event.n == _n_plugWait
+            target: authDenyWait
+            action: _sysmlc_route("PlugIn", "commPort")
+            priority: high
+        - name: authDenyWait
+          on entry: "_n_authDenyWait = _n_authDenyWait + 1\nsend('_tick_authDenyWait_t1',
+            n=_n_authDenyWait, delay=1.0, _sysmlc_tick=('authDenyWait', '_n_authDenyWait'))"
+          transitions:
+          - event: _tick_authDenyWait_t1
+            guard: event.n == _n_authDenyWait
+            target: authGrantWait
+            action: _sysmlc_route("AuthResult", "commPort", 
+              _sysmlc_payload=_sysmlc_new_AuthResult(code=7))
+            priority: high
+        - name: authGrantWait
+          on entry: "_n_authGrantWait = _n_authGrantWait + 1\nsend('_tick_authGrantWait_t1',
+            n=_n_authGrantWait, delay=0.4, _sysmlc_tick=('authGrantWait', '_n_authGrantWait'))"
+          transitions:
+          - event: _tick_authGrantWait_t1
+            guard: event.n == _n_authGrantWait
+            target: sessionWait
+            action: _sysmlc_route("AuthResult", "commPort", 
+              _sysmlc_payload=_sysmlc_new_AuthResult(code=1))
+            priority: high
+        - name: sessionWait
+          on entry: "_n_sessionWait = _n_sessionWait + 1\nsend('_tick_sessionWait_t1',
+            n=_n_sessionWait, delay=30.0, _sysmlc_tick=('sessionWait', '_n_sessionWait'))"
+          transitions:
+          - event: SessionReport
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: done
+            priority: 2
+          - event: _tick_sessionWait_t1
+            guard: event.n == _n_sessionWait
+            target: fail
+            priority: high
+        - name: fail
+          on entry: "verdict = 1\n_a_fail = 1 if (True) else 0"
+          transitions:
+          - guard: _a_fail == 1
+            target: done
+        - name: done
+          type: final
+  routes:
+  - source: plant
+    source_port: commPort
+    signal: SessionReport
+    target: tb
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: AuthResult
+    target: plant
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: PlugIn
+    target: plant
+    target_port: commPort

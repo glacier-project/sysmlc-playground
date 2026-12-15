@@ -1,0 +1,27 @@
+@startuml
+title ChargingStationTest
+state "ChargingStationTest" as ChargingStationTest {
+  [*] --> plugWait
+  state "plugWait" as plugWait {
+    plugWait : **entry** / _n_plugWait = _n_plugWait + 1; send('_tick_plugWait_t1', n=_n_plugWait, delay=0.2, _sysmlc_tick=('plugWait', '_n_plugWait'))
+    plugWait --> authDenyWait : 1:_tick_plugWait_t1 [event.n == _n_plugWait] / _sysmlc_route("PlugIn", "commPort")
+  }
+  state "authDenyWait" as authDenyWait {
+    authDenyWait : **entry** / _n_authDenyWait = _n_authDenyWait + 1; send('_tick_authDenyWait_t1', n=_n_authDenyWait, delay=1.0, _sysmlc_tick=('authDenyWait', '_n_authDenyWait'))
+    authDenyWait --> authGrantWait : 1:_tick_authDenyWait_t1 [event.n == _n_authDenyWait] / _sysmlc_route("AuthResult", "commPort", _sysmlc_payload=_sysmlc_new_AuthResult(code=7))
+  }
+  state "authGrantWait" as authGrantWait {
+    authGrantWait : **entry** / _n_authGrantWait = _n_authGrantWait + 1; send('_tick_authGrantWait_t1', n=_n_authGrantWait, delay=0.4, _sysmlc_tick=('authGrantWait', '_n_authGrantWait'))
+    authGrantWait --> sessionWait : 1:_tick_authGrantWait_t1 [event.n == _n_authGrantWait] / _sysmlc_route("AuthResult", "commPort", _sysmlc_payload=_sysmlc_new_AuthResult(code=1))
+  }
+  state "sessionWait" as sessionWait {
+    sessionWait : **entry** / _n_sessionWait = _n_sessionWait + 1; send('_tick_sessionWait_t1', n=_n_sessionWait, delay=30.0, _sysmlc_tick=('sessionWait', '_n_sessionWait'))
+    sessionWait --> fail : 1:_tick_sessionWait_t1 [event.n == _n_sessionWait]
+  }
+  state "fail" as fail {
+    fail : **entry** / verdict = 1; _a_fail = 1 if (True) else 0
+  }
+  sessionWait --> [*] : 2:SessionReport [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  fail --> [*] : [_a_fail == 1]
+}
+@enduml
