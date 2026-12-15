@@ -12,13 +12,15 @@ RUN curl -fsSL https://github.com/lf-lang/lingua-franca/releases/download/v0.13.
     | tar -xz -C /opt \
     && ln -s /opt/lf-cli-0.13.0-Linux-$(uname -m)/bin/* /usr/local/bin/
 
-# `uv sync` (run when the Codespace is created) installs sysmlc with Rosetta
+# `uv sync --locked` (run when the Codespace is created) installs sysmlc with Quake and Rosetta
 # at the versions pinned in pyproject.toml
-RUN pip install --no-cache-dir uv
+RUN pip install --no-cache-dir uv==0.12.23
 
-# reactor-uc on branch micromode, for the uc target
-RUN git clone -q -b micromode https://github.com/lf-lang/reactor-uc /opt/reactor-uc \
-    && git -C /opt/reactor-uc checkout -q 344d5b26a1fd090e85c49fcc224a8fb000dac619 \
+# Fetch the tested reactor-uc revision directly.
+RUN git init -q /opt/reactor-uc \
+    && git -C /opt/reactor-uc remote add origin https://github.com/lf-lang/reactor-uc \
+    && git -C /opt/reactor-uc fetch -q --depth 1 origin 344d5b26a1fd090e85c49fcc224a8fb000dac619 \
+    && git -C /opt/reactor-uc checkout -q --detach FETCH_HEAD \
     && git -C /opt/reactor-uc submodule update -q --init --recursive \
     && /opt/reactor-uc/ulf/bin/ulfc-dev --version \
     && rm -rf /root/.gradle /opt/reactor-uc/ulf/.gradle

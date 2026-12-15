@@ -3,7 +3,76 @@ revision = 3
 requires-python = "==3.12.*"
 
 [manifest]
-overrides = [{ name = "sysmlc", git = "https://github.com/glacier-project/sysmlc-core?rev=69e296f74c163e58395e261742288c12ab4904cf" }]
+overrides = [
+    { name = "sysmlc", git = "https://github.com/glacier-project/sysmlc-core?rev=e64a4a0cf95eb1ad2b217d0ac8c65ce37dc860f0" },
+    { name = "sysmlc-library", git = "https://github.com/glacier-project/sysmlc-library?rev=f16bdcdf52902624616a32ca168ae3f6097714c9" },
+]
+
+[[package]]
+name = "behave"
+version = "1.3.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "colorama" },
+    { name = "cucumber-expressions" },
+    { name = "cucumber-tag-expressions" },
+    { name = "parse" },
+    { name = "parse-type" },
+    { name = "six" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/62/51/f37442fe648b3e35ecf69bee803fa6db3f74c5b46d6c882d0bc5654185a2/behave-1.3.3.tar.gz", hash = "sha256:2b8f4b64ed2ea756a5a2a73e23defc1c4631e9e724c499e46661778453ebaf51", size = 892639, upload-time = "2025-09-04T12:12:02.531Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/63/71/06f74ffed6d74525c5cd6677c97bd2df0b7649e47a249cf6a0c2038083b2/behave-1.3.3-py2.py3-none-any.whl", hash = "sha256:89bdb62af8fb9f147ce245736a5de69f025e5edfb66f1fbe16c5007493f842c0", size = 223594, upload-time = "2025-09-04T12:12:00.3Z" },
+]
+
+[[package]]
+name = "colorama"
+version = "0.4.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d8/53/6f443c9a4a8358a93a6792e2acffb9d9d5cb0a5cfd8802644b7b1c9a02e4/colorama-0.4.6.tar.gz", hash = "sha256:08695f5cb7ed6e0531a20572697297273c47b8cae5a63ffc6d6ed5c201be6e44", size = 27697, upload-time = "2022-10-25T02:36:22.414Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl", hash = "sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6", size = 25335, upload-time = "2022-10-25T02:36:20.889Z" },
+]
+
+[[package]]
+name = "cucumber-expressions"
+version = "20.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/50/cc/2c4a87f793ebad5a840a7e5c4045eb30968416645814a62b54681a3b4f3e/cucumber_expressions-20.2.0.tar.gz", hash = "sha256:f526dda8f3af10642afd5293ffdbe7b471d3c509633b88af03d05f62b387d294", size = 14800, upload-time = "2026-11-11T13:16:47.039Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/68/e6/2b0f3365c7754a04d12c2a590d4f50b60bb1072572cfab66527413fff67a/cucumber_expressions-20.2.0-py3-none-any.whl", hash = "sha256:60c965213c4659a36e12fce79a2ba11611d332912c1d6bdd34ed89cac804c905", size = 20231, upload-time = "2026-11-11T13:16:46.174Z" },
+]
+
+[[package]]
+name = "cucumber-tag-expressions"
+version = "11.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/64/2b/2d1a802925ab61e7397eb6cc782e3347719fff4a6d02dac9a52ab4da0e0e/cucumber_tag_expressions-11.2.0.tar.gz", hash = "sha256:7de37ff754acd8a09a62ce37183ba235d7d1bcbfde17ea1bdbb2de517b689273", size = 9083, upload-time = "2026-11-15T13:40:04.035Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/69/17/5205be62917140bde1dc3a8327059d6fc5640f47f29473c504b4017e9a64/cucumber_tag_expressions-11.2.0-py3-none-any.whl", hash = "sha256:5760708e55981dab6a8ce5c8c6be074077aba0b9585ebd20775a0225bd472cb6", size = 9758, upload-time = "2026-11-15T13:40:03.232Z" },
+]
+
+[[package]]
+name = "parse"
+version = "1.22.4"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/9e/0f/4bada23d2848aaa61f3577181dbd83895fa49fb9beb406835ed7eaca1b96/parse-1.22.4.tar.gz", hash = "sha256:706d458feed5a81b02768d3156e8070baf6cee7d150a3a3c0cd43101a875c3b5", size = 40279, upload-time = "2026-10-20T21:16:07.702Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8f/5f/fbe039e06108eefad9e6b1f7d915a9c73ca0451700c7d48ce05eaa3a2833/parse-1.22.4-py2.py3-none-any.whl", hash = "sha256:ae430a4477316eed4a9710f642b2db968ec89d5d82e6b0908b8169673b476847", size = 21919, upload-time = "2026-10-20T21:16:06.547Z" },
+]
+
+[[package]]
+name = "parse-type"
+version = "0.6.6"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "parse" },
+    { name = "six" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/19/ea/42ba6ce0abba04ab6e0b997dcb9b528a4661b62af1fe1b0d498120d5ea78/parse_type-0.6.6.tar.gz", hash = "sha256:513a3784104839770d690e04339a8b4d33439fcd5dd99f2e4580f9fc1097bfb2", size = 98012, upload-time = "2025-08-11T22:53:48.066Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/85/8d/eef3d8cdccc32abdd91b1286884c99b8c3a6d3b135affcc2a7a0f383bb32/parse_type-0.6.6-py2.py3-none-any.whl", hash = "sha256:3ca79bbe71e170dfccc8ec6c341edfd1c2a0fc1e5cfd18330f93af938de2348c", size = 27085, upload-time = "2025-08-11T22:53:46.396Z" },
+]
 
 [[package]]
 name = "pyyaml"
@@ -24,20 +93,44 @@ wheels = [
 ]
 
 [[package]]
-name = "rosetta-playground"
-version = "1.0.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "sysmlc" },
-    { name = "sysmlc-library" },
-    { name = "sysmlc-rosetta" },
+name = "ruamel-yaml"
+version = "0.19.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c7/3b/ebda527b56beb90cb7652cb1c7e4f91f48649fbcd8d2eb2fb6e77cd3329b/ruamel_yaml-0.19.1.tar.gz", hash = "sha256:53eb66cd27849eff968ebf8f0bf61f46cdac2da1d1f3576dd4ccee9b25c31993", size = 142709, upload-time = "2026-01-02T16:50:31.84Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b8/0c/51f6841f1d84f404f92463fc2b1ba0da357ca1e3db6b7fbda26956c3b82a/ruamel_yaml-0.19.1-py3-none-any.whl", hash = "sha256:27592957fedf6e0b62f281e96effd28043345e0e66001f97683aa9a40c667c93", size = 118102, upload-time = "2026-01-02T16:50:29.201Z" },
 ]
 
-[package.metadata]
-requires-dist = [
-    { name = "sysmlc", git = "https://github.com/glacier-project/sysmlc-core?rev=69e296f74c163e58395e261742288c12ab4904cf" },
-    { name = "sysmlc-library", git = "https://github.com/glacier-project/sysmlc-library?rev=bd8a5da8b0794baf11a8c197660e1d794992d5d5" },
-    { name = "sysmlc-rosetta", git = "https://github.com/glacier-project/sysmlc-rosetta?rev=abe91ccfc3e1d3f9ea2c712d273f8a31add54e21" },
+[[package]]
+name = "schema"
+version = "0.7.8"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/fb/2e/8da627b65577a8f130fe9dfa88ce94fcb24b1f8b59e0fc763ee61abef8b8/schema-0.7.8.tar.gz", hash = "sha256:e86cc08edd6fe6e2522648f4e47e3a31920a76e82cce8937535422e310862ab5", size = 45540, upload-time = "2025-10-11T13:15:40.281Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c9/75/aad85817266ac5285c93391711d231ca63e9ae7d42cd3ca37549e24ebe52/schema-0.7.8-py2.py3-none-any.whl", hash = "sha256:00bd977fadc7d9521bf289850cd8a8aa5f4948f575476b8daaa5c1b57af2dce1", size = 19108, upload-time = "2025-10-11T17:13:07.323Z" },
+]
+
+[[package]]
+name = "sismic"
+version = "1.7.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "behave" },
+    { name = "ruamel-yaml" },
+    { name = "schema" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/4f/ec/f1dbd4a3c1bcc328fce56b43a633e5ee25c601d90caabb932eeb1760564d/sismic-1.7.0.tar.gz", hash = "sha256:7f3e7bb2320c2945b54f0db41f41005022d812fcbacb2cc062dc92d6c958d902", size = 57542, upload-time = "2026-12-11T09:47:58.973Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/61/9a/642b17f838ab3ef645ba4851554d17dbaee0f8aa57fbf1506c41d715bb52/sismic-1.7.0-py3-none-any.whl", hash = "sha256:a8a43b798b3e8c862b99f089dac2c9432f864d86068c68d6ae43cadbf5a0b48c", size = 66364, upload-time = "2026-12-11T09:47:57.947Z" },
+]
+
+[[package]]
+name = "six"
+version = "1.17.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/94/e7/b2c673351809dca68a0e064b6af791aa332cf192da575fd474ed7d6f16a2/six-1.17.0.tar.gz", hash = "sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81", size = 34031, upload-time = "2024-12-04T17:35:28.174Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274", size = 11050, upload-time = "2024-12-04T17:35:26.475Z" },
 ]
 
 [[package]]
@@ -55,7 +148,7 @@ wheels = [
 [[package]]
 name = "sysmlc"
 version = "0.0.0"
-source = { git = "https://github.com/glacier-project/sysmlc-core?rev=69e296f74c163e58395e261742288c12ab4904cf#69e296f74c163e58395e261742288c12ab4904cf" }
+source = { git = "https://github.com/glacier-project/sysmlc-core?rev=e64a4a0cf95eb1ad2b217d0ac8c65ce37dc860f0#e64a4a0cf95eb1ad2b217d0ac8c65ce37dc860f0" }
 dependencies = [
     { name = "pyyaml" },
     { name = "syside" },
@@ -67,12 +160,42 @@ dependencies = [
 [[package]]
 name = "sysmlc-library"
 version = "0.1.0"
-source = { git = "https://github.com/glacier-project/sysmlc-library?branch=main#bd8a5da8b0794baf11a8c197660e1d794992d5d5" }
+source = { git = "https://github.com/glacier-project/sysmlc-library?rev=f16bdcdf52902624616a32ca168ae3f6097714c9#f16bdcdf52902624616a32ca168ae3f6097714c9" }
+
+[[package]]
+name = "sysmlc-playground"
+version = "1.0.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "sysmlc" },
+    { name = "sysmlc-library" },
+    { name = "sysmlc-quake" },
+    { name = "sysmlc-rosetta" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "sysmlc", git = "https://github.com/glacier-project/sysmlc-core?rev=e64a4a0cf95eb1ad2b217d0ac8c65ce37dc860f0" },
+    { name = "sysmlc-library", git = "https://github.com/glacier-project/sysmlc-library?rev=f16bdcdf52902624616a32ca168ae3f6097714c9" },
+    { name = "sysmlc-quake", git = "https://github.com/glacier-project/sysmlc-quake?rev=e6dd42d255670aef12282459c257bd3259c7724c" },
+    { name = "sysmlc-rosetta", git = "https://github.com/glacier-project/sysmlc-rosetta?rev=c875c8bd8ddc69c9a23856e3a4062497feb2d2fb" },
+]
+
+[[package]]
+name = "sysmlc-quake"
+version = "0.0.0"
+source = { git = "https://github.com/glacier-project/sysmlc-quake?rev=e6dd42d255670aef12282459c257bd3259c7724c#e6dd42d255670aef12282459c257bd3259c7724c" }
+dependencies = [
+    { name = "ruamel-yaml" },
+    { name = "sismic" },
+    { name = "syside" },
+    { name = "sysmlc" },
+]
 
 [[package]]
 name = "sysmlc-rosetta"
 version = "0.0.0"
-source = { git = "https://github.com/glacier-project/sysmlc-rosetta?rev=abe91ccfc3e1d3f9ea2c712d273f8a31add54e21#abe91ccfc3e1d3f9ea2c712d273f8a31add54e21" }
+source = { git = "https://github.com/glacier-project/sysmlc-rosetta?rev=c875c8bd8ddc69c9a23856e3a4062497feb2d2fb#c875c8bd8ddc69c9a23856e3a4062497feb2d2fb" }
 dependencies = [
     { name = "syside" },
     { name = "sysmlc" },

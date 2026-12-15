@@ -5,16 +5,28 @@ check() {   # check "what" "test"
     if eval "$2" > /dev/null 2>&1; then echo "  ok       $1"; else echo "  MISSING  $1"; missing=1; fi
 }
 
-echo "Every example:"
-check "lfc 0.13              (Lingua Franca)" "lfc --version | grep -q 0.13"
-echo "run-c and run-uc:"
-check "cmake" "command -v cmake"
-check "REACTOR_UC_PATH       (reactor-uc, branch micromode)" '[ -d "$REACTOR_UC_PATH" ]'
-check "reactor-uc compiler   (build it once: \$REACTOR_UC_PATH/ulf/bin/ulfc-dev --version)" '[ -x "$REACTOR_UC_PATH/ulf/build/install/lf-cli/bin/lfc" ]'
-echo "To regenerate the LF from SysML (without these, the scripts run the LF already in generated/):"
-check "uv                    (runs sysmlc with Rosetta, pinned in pyproject.toml)" "command -v uv"
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --quake ) ]]; then
+    echo "Usage: $0 [--quake]" >&2
+    exit 2
+fi
+
+echo "Running Quake or regenerating any example:"
+check "uv                    (runs sysmlc with Quake and Rosetta, pinned in pyproject.toml)" "command -v uv"
+echo "Regenerating artifacts from SysML only:"
 [ -n "$SYSIDE_LICENSE_KEY" ] && echo "  ok       SYSIDE_LICENSE_KEY" || echo "  -        SYSIDE_LICENSE_KEY not set (free academic licence: https://sensmetry.com/plans/)"
-echo "run-esp32 only:"
+if [[ $1 == --quake ]]; then
+    exit "$missing"
+fi
+
+echo "Rosetta Python and C:"
+check "lfc 0.13              (Lingua Franca)" "lfc --version | grep -Fq 0.13"
+echo "Rosetta Python, C and reactor-uc:"
+check "C compiler" 'command -v "${CC:-cc}" || command -v gcc || command -v clang'
+check "cmake" "command -v cmake"
+echo "Rosetta reactor-uc only:"
+check "REACTOR_UC_PATH       (reactor-uc, tested with 344d5b26)" '[ -d "$REACTOR_UC_PATH" ]'
+check "reactor-uc compiler   (build it once: \$REACTOR_UC_PATH/ulf/bin/ulfc-dev --version)" '[ -x "$REACTOR_UC_PATH/ulf/build/install/lf-cli/bin/lfc" ]'
+echo "run-rosetta-esp32 only:"
 command -v riscv32-esp-elf-gcc > /dev/null && echo "  ok       ESP-IDF" || echo "  -        ESP-IDF not loaded (. ~/esp-template/esp-idf/export.sh)"
 ls /dev/ttyACM* > /dev/null 2>&1 && echo "  ok       board on USB" || echo "  -        no board on USB (on WSL, attach it from PowerShell: usbipd attach --wsl --busid 2-3)"
 

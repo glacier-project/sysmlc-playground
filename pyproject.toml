@@ -1,19 +1,21 @@
-# The Python side of the playground: sysmlc with Rosetta, pinned to the versions
-# that generated the examples. `uv sync` installs it into .venv; the run scripts
-# call it with `uv run sysmlc ...`.
+# Install the pinned Quake and Rosetta toolchains with uv sync --locked.
 [project]
-name = "rosetta-playground"
+name = "sysmlc-playground"
 version = "1.0.0"
 requires-python = "==3.12.*"
 license = "BSD-2-Clause"
-dependencies = ["sysmlc", "sysmlc-rosetta", "sysmlc-library"]
+dependencies = ["sysmlc", "sysmlc-quake", "sysmlc-rosetta", "sysmlc-library"]
 
 [tool.uv]
 package = false
-# sysmlc-rosetta asks for sysmlc from main; use the pinned commit instead.
-override-dependencies = ["sysmlc @ git+https://github.com/glacier-project/sysmlc-core@69e296f74c163e58395e261742288c12ab4904cf"]
+# Keep transitive dependencies on the same revisions as the playground.
+override-dependencies = [
+    "sysmlc @ git+https://github.com/glacier-project/sysmlc-core@e64a4a0cf95eb1ad2b217d0ac8c65ce37dc860f0",
+    "sysmlc-library @ git+https://github.com/glacier-project/sysmlc-library@f16bdcdf52902624616a32ca168ae3f6097714c9",
+]
 
 [tool.uv.sources]
-sysmlc         = { git = "https://github.com/glacier-project/sysmlc-core",    rev = "69e296f74c163e58395e261742288c12ab4904cf" }
-sysmlc-rosetta = { git = "https://github.com/glacier-project/sysmlc-rosetta", rev = "abe91ccfc3e1d3f9ea2c712d273f8a31add54e21" }
-sysmlc-library = { git = "https://github.com/glacier-project/sysmlc-library", rev = "bd8a5da8b0794baf11a8c197660e1d794992d5d5" }
+sysmlc         = { git = "https://github.com/glacier-project/sysmlc-core",    rev = "e64a4a0cf95eb1ad2b217d0ac8c65ce37dc860f0" }
+sysmlc-quake   = { git = "https://github.com/glacier-project/sysmlc-quake", rev = "e6dd42d255670aef12282459c257bd3259c7724c" }
+sysmlc-rosetta = { git = "https://github.com/glacier-project/sysmlc-rosetta", rev = "c875c8bd8ddc69c9a23856e3a4062497feb2d2fb" }
+sysmlc-library = { git = "https://github.com/glacier-project/sysmlc-library", rev = "f16bdcdf52902624616a32ca168ae3f6097714c9" }

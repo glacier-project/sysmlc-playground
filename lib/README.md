@@ -8,6 +8,6 @@ them too:
 - `foreign_artifact_binding.sysml`: how external function bodies are bound (from sysmlc-core)
 - `FixedWidthScalarValues.kerml`: `uint8`, `int16`, `float32`, ... (from sysmlc-library)
 
-Copied on 2026-11-23 from the sysmlc versions pinned in `.devcontainer/Dockerfile`.
+The compiler and library revisions are pinned in [pyproject.toml](../pyproject.toml).
 Do not put them inside an example's `model/` folder: sysmlc already adds them, and a second
 copy would clash.

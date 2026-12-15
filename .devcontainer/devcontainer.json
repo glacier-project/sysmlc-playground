@@ -1,10 +1,10 @@
 {
-  "name": "Rosetta playground: SysML v2 to Lingua Franca",
+  "name": "SysMLC Playground (Quake and Rosetta)",
   "build": { "dockerfile": "Dockerfile" },
-  "postCreateCommand": "uv sync",
+  "postCreateCommand": "uv sync --locked",
   "secrets": {
     "SYSIDE_LICENSE_KEY": {
-      "description": "Rosetta needs it to read the SysML models. Free academic licence: https://sensmetry.com/plans/"
+      "description": "Optional. Set it to regenerate Quake YAML and Rosetta programs from SysML. Free academic licence: https://sensmetry.com/plans/"
     }
   },
   "customizations": {
