@@ -1,0 +1,20 @@
+@startuml
+title DoorBehavior
+state "DoorBehavior" as DoorBehavior {
+  [*] --> closed
+  state "closed" as closed {
+    closed --> opened : 2:OpenRequest [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+    closed --> blocked : 1:Motion [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "opened" as opened {
+    opened : **entry** / _sysmlc_route("Opened", "commPort")
+    opened --> closed : 2:CloseRequest [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+    opened --> blocked : 1:Motion [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "blocked" as blocked {
+    blocked : **entry** / _n_blocked = _n_blocked + 1; send('_tick_blocked_t1', n=_n_blocked, delay=1.0, _sysmlc_tick=('blocked', '_n_blocked'))
+    blocked --> blocked : 2:Motion [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+    blocked --> closed : 1:_tick_blocked_t1 [event.n == _n_blocked]
+  }
+}
+@enduml

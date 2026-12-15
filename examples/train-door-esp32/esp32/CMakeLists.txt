@@ -2,7 +2,7 @@
 # Based on the CMakeLists.txt of https://github.com/lf-lang/lf-esp-idf-uc-template,
 # plus the micromode setup that modal reactors need.
 # Rosetta writes the door to src/ and Main.ulf runs it on ESP-IDF.
-# ../run-esp32 builds and flashes it.
+# ../run-rosetta-esp32 builds and flashes it.
 cmake_minimum_required(VERSION 3.20.0)
 
 include($ENV{IDF_PATH}/tools/cmake/idf.cmake)

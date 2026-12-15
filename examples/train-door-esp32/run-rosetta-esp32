@@ -9,7 +9,7 @@ command -v riscv32-esp-elf-gcc > /dev/null || { echo "Load ESP-IDF first: . ~/es
 # 1. SysML -> LF with Rosetta. Rosetta needs a Syside licence key; without one,
 #    the LF already in esp32/src is used.
 if [ -n "$SYSIDE_LICENSE_KEY" ]; then
-    uv run sysmlc rosetta build model -e TrainDoorBoard::DoorBehavior --target uc \
+    uv run --locked sysmlc rosetta build model -e TrainDoorBoard::DoorBehavior --target uc \
         --c boards/lamp_esp32.c --c_h boards/lamp.h -o esp32/src \
         2> esp32/rosetta.log || { cat esp32/rosetta.log; exit 1; }
 else

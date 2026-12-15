@@ -2,7 +2,6 @@ preamble {=
   #include <stdio.h>
   #include <stdlib.h>
   #include "trainDoorSystem_types.h"
-  #include "lamp.h"
   typedef enum { SYSMLC_CLOSED, SYSMLC_OPEN, SYSMLC_HOLDING } sysmlc_slot_t;
   typedef struct { sysmlc_slot_t slot; int key; tag_t tag; sysmlc_payload_t value; } sysmlc_pending_t;
   typedef enum { SYSMLC_IDLE, SYSMLC_ANCESTOR, SYSMLC_SELECTED } sysmlc_selection_state_t;
@@ -18,7 +17,6 @@ reactor Door {
   input CloseRequest: bool
   output current_state: {= const char* =}
   output Opened: bool
-  state lamp: int32_t = {= 0 =}
   state closed_fired: bool = {= false =}
   state opened_fired: bool = {= false =}
   state blocked_fired: bool = {= false =}
@@ -30,7 +28,6 @@ reactor Door {
         self->_entered = env->scheduler->current_tag(env->scheduler);
         LF_DEBUG(ENV, "%s", "entered Door.closed");
         lf_set(current_state, ("closed"));
-        self->lamp = setLamp(0);
         self->closed_fired = false;
       }
     =}
@@ -39,7 +36,6 @@ reactor Door {
         self->_entered = env->scheduler->current_tag(env->scheduler);
         LF_DEBUG(ENV, "%s", "entered Door.closed");
         lf_set(current_state, ("closed"));
-        self->lamp = setLamp(0);
         self->closed_fired = false;
       }
     =}
@@ -62,7 +58,6 @@ reactor Door {
     reaction(reset) -> current_state, Opened {=
       LF_DEBUG(ENV, "%s", "entered Door.opened");
       lf_set(current_state, ("opened"));
-      self->lamp = setLamp(2);
       if (lf_is_present(Opened)) {
         throw("multiple modeled events on LF port Opened at the same tag; event coalescing is not supported");
       }
@@ -89,7 +84,6 @@ reactor Door {
     reaction(reset) -> current_state {=
       LF_DEBUG(ENV, "%s", "entered Door.blocked");
       lf_set(current_state, ("blocked"));
-      self->lamp = setLamp(1);
       self->_t_blocked_due = env->get_elapsed_logical_time(env) + 2000000000;
       self->blocked_fired = false;
     =}
@@ -124,7 +118,7 @@ reactor Tester {
   reset state _entered: tag_t = {= NEVER_TAG =}
   reaction(startup) {=
     if (!(self->verdict == 0)) {
-      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"Tester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"TrainDoorBoard::TesterBehavior\"}");
+      fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"Tester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"TrainDoor::TesterBehavior\"}");
       exit(1);
     }
   =}
@@ -222,7 +216,7 @@ reactor Tester {
       lf_set(current_state, ("fail"));
       self->verdict = 1;
       if (!(self->verdict == 0)) {
-        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"Tester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"TrainDoorBoard::TesterBehavior\"}");
+        fprintf(stderr, "AssertionError: %s\n", "SysML constraint violated: {\"reactor\":\"Tester\",\"check_id\":0,\"scope\":\"\",\"name\":\"testPassed\",\"behavior\":\"TrainDoor::TesterBehavior\"}");
         exit(1);
       }
       LF_DEBUG(ENV, "%s", "exited Tester.fail");
@@ -232,7 +226,6 @@ reactor Tester {
   mode done {
     reaction(reset) -> current_state {=
       lf_set(current_state, ("done"));
-      env->request_shutdown(env, 0);
     =}
   }
 }

@@ -21,7 +21,7 @@ The model does not say how a lamp works. One C file per board does:
 
 ## On this machine
 
-`./run-uc` generates the door and its tester into [`generated/uc`](generated/uc), builds it
+`./run-rosetta-uc` builds the door and its tester from [`generated/rosetta/uc`](generated/rosetta/uc)
 with CMake and reactor-uc, and runs it:
 
 ```
@@ -47,10 +47,10 @@ clone it with `--recursive` to `~/esp-template`, then `~/esp-template/esp-idf/in
 
 ```bash
 . ~/esp-template/esp-idf/export.sh     # once per terminal
-./run-esp32
+./run-rosetta-esp32
 ```
 
-This generates the door, builds the firmware, flashes the board and shows its serial log.
+This builds the firmware, flashes the board and shows its serial log.
 Press BOOT: the LED turns green. When the train moves, the
 LED is red for 2 s and BOOT is ignored.
 

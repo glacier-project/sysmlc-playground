@@ -1,0 +1,28 @@
+@startuml
+title TesterBehavior
+state "TesterBehavior" as TesterBehavior {
+  [*] --> waiting
+  state "waiting" as waiting {
+    waiting : **entry** / _n_waiting = _n_waiting + 1; send('_tick_waiting_t1', n=_n_waiting, delay=0.5, _sysmlc_tick=('waiting', '_n_waiting'))
+    waiting --> moved : 1:_tick_waiting_t1 [event.n == _n_waiting] / _sysmlc_route("Motion", "commPort")
+  }
+  state "moved" as moved {
+    moved : **entry** / _n_moved = _n_moved + 1; send('_tick_moved_t1', n=_n_moved, delay=1.0, _sysmlc_tick=('moved', '_n_moved'))
+    moved --> earlyRequest : 1:_tick_moved_t1 [event.n == _n_moved] / _sysmlc_route("OpenRequest", "commPort")
+  }
+  state "earlyRequest" as earlyRequest {
+    earlyRequest : **entry** / _n_earlyRequest = _n_earlyRequest + 1; send('_tick_earlyRequest_t1', n=_n_earlyRequest, delay=1.5, _sysmlc_tick=('earlyRequest', '_n_earlyRequest'))
+    earlyRequest --> lateRequest : 2:_tick_earlyRequest_t1 [event.n == _n_earlyRequest] / _sysmlc_route("OpenRequest", "commPort")
+    earlyRequest --> fail : 1:Opened [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  }
+  state "lateRequest" as lateRequest {
+    lateRequest : **entry** / _n_lateRequest = _n_lateRequest + 1; send('_tick_lateRequest_t1', n=_n_lateRequest, delay=1.0, _sysmlc_tick=('lateRequest', '_n_lateRequest'))
+    lateRequest --> fail : 1:_tick_lateRequest_t1 [event.n == _n_lateRequest]
+  }
+  state "fail" as fail {
+    fail : **entry** / verdict = 1; _a_fail = 1 if (True) else 0
+  }
+  lateRequest --> [*] : 2:Opened [getattr(event, '_sysmlc_via', 'commPort') == 'commPort']
+  fail --> [*] : [_a_fail == 1]
+}
+@enduml

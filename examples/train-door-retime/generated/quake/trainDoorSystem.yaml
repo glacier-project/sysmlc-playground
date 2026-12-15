@@ -1,0 +1,132 @@
+quake_system:
+  version: 1
+  name: trainDoorSystem
+  instances:
+  - name: door
+    definition: Door
+    behavior: TrainDoorRetime::DoorBehavior
+    statechart:
+      name: DoorBehavior
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\n_n_blocked = 0"
+      root state:
+        name: DoorBehavior
+        initial: closed
+        states:
+        - name: closed
+          transitions:
+          - event: OpenRequest
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: opened
+            priority: 2
+          - event: Motion
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: blocked
+            priority: high
+        - name: opened
+          on entry: _sysmlc_route("Opened", "commPort")
+          transitions:
+          - event: CloseRequest
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: closed
+            priority: 2
+          - event: Motion
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: blocked
+            priority: high
+        - name: blocked
+          on entry: "_n_blocked = _n_blocked + 1\nsend('_tick_blocked_t1', n=_n_blocked,
+            delay=1.0, _sysmlc_tick=('blocked', '_n_blocked'))"
+          transitions:
+          - event: Motion
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: blocked
+            priority: 2
+          - event: _tick_blocked_t1
+            guard: event.n == _n_blocked
+            target: closed
+            priority: high
+  - name: tb
+    definition: Tester
+    behavior: TrainDoorRetime::TesterBehavior
+    statechart:
+      name: TesterBehavior
+      preamble: "# sysmlc-quake-runtime: {\"region_children\": {}, \"version\": 1}\n\
+        if not locals().get('_sysmlc_quake_runtime', False):\n    raise RuntimeError('This
+        artifact requires '\n                       'sysmlc_quake.runtime.Interpreter')\n\
+        from math import cos as _cos, sin as _sin, tan as _tan\nverdict = 0\n_n_waiting
+        = 0\n_n_moved = 0\n_n_earlyRequest = 0\n_n_lateRequest = 0\n_a_fail = 0"
+      root state:
+        name: TesterBehavior
+        initial: waiting
+        contract:
+        - always: '(verdict == 0) # sysmlc.constraint_id=0'
+        states:
+        - name: waiting
+          on entry: "_n_waiting = _n_waiting + 1\nsend('_tick_waiting_t1', n=_n_waiting,
+            delay=0.5, _sysmlc_tick=('waiting', '_n_waiting'))"
+          transitions:
+          - event: _tick_waiting_t1
+            guard: event.n == _n_waiting
+            target: moved
+            action: _sysmlc_route("Motion", "commPort")
+            priority: high
+        - name: moved
+          on entry: "_n_moved = _n_moved + 1\nsend('_tick_moved_t1', n=_n_moved, delay=1.0,
+            _sysmlc_tick=('moved', '_n_moved'))"
+          transitions:
+          - event: _tick_moved_t1
+            guard: event.n == _n_moved
+            target: earlyRequest
+            action: _sysmlc_route("OpenRequest", "commPort")
+            priority: high
+        - name: earlyRequest
+          on entry: "_n_earlyRequest = _n_earlyRequest + 1\nsend('_tick_earlyRequest_t1',
+            n=_n_earlyRequest, delay=1.5, _sysmlc_tick=('earlyRequest', '_n_earlyRequest'))"
+          transitions:
+          - event: _tick_earlyRequest_t1
+            guard: event.n == _n_earlyRequest
+            target: lateRequest
+            action: _sysmlc_route("OpenRequest", "commPort")
+            priority: 2
+          - event: Opened
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: fail
+            priority: high
+        - name: lateRequest
+          on entry: "_n_lateRequest = _n_lateRequest + 1\nsend('_tick_lateRequest_t1',
+            n=_n_lateRequest, delay=1.0, _sysmlc_tick=('lateRequest', '_n_lateRequest'))"
+          transitions:
+          - event: Opened
+            guard: getattr(event, '_sysmlc_via', 'commPort') == 'commPort'
+            target: done
+            priority: 2
+          - event: _tick_lateRequest_t1
+            guard: event.n == _n_lateRequest
+            target: fail
+            priority: high
+        - name: fail
+          on entry: "verdict = 1\n_a_fail = 1 if (True) else 0"
+          transitions:
+          - guard: _a_fail == 1
+            target: done
+        - name: done
+          type: final
+  routes:
+  - source: door
+    source_port: commPort
+    signal: Opened
+    target: tb
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: Motion
+    target: door
+    target_port: commPort
+  - source: tb
+    source_port: commPort
+    signal: OpenRequest
+    target: door
+    target_port: commPort
