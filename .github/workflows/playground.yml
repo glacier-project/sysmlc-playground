@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: playground-${{ github.ref }}
@@ -28,6 +29,9 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: sysmlc-playground:test
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Run bundled examples without a Syside license
@@ -39,3 +43,13 @@ jobs:
             ./check_env.sh
             bash .github/check-examples.sh
           '
+
+      - name: Publish the tested toolchain to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/playground-ci'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/$GITHUB_REPOSITORY:sha-$GITHUB_SHA"
+          docker tag sysmlc-playground:test "$image"
+          docker push "$image"
