@@ -28,17 +28,29 @@ editor, and [`check_env.sh`](check_env.sh) checks the installed tools.
 
 ## Run the same model on four targets
 
-Each of the [13 main examples](#explore-the-examples) has the same four
-scripts. [Quake](https://github.com/glacier-project/sysmlc-quake) simulates
-statecharts. [Rosetta](https://github.com/glacier-project/sysmlc-rosetta)
-generates Lingua Franca programs. Run these commands inside an example folder.
+[SysMLC Core](https://github.com/glacier-project/sysmlc-core) provides the
+`sysmlc` command-line interface. It reads your SysML v2 model and passes
+the state machines to the backend you choose. This playground includes two
+backends.
 
-| Command | What runs |
-| --- | --- |
-| `./run-quake` | A statechart simulation from the generated YAML |
-| `./run-rosetta-python` | A Python program that prints state changes with simulated times |
-| `./run-rosetta-c` | A native C program using reactor-c |
-| `./run-rosetta-uc` | A native C program using reactor-uc on the same machine |
+- 🌋 **[Quake](https://github.com/glacier-project/sysmlc-quake)** generates
+  Sismic statecharts. Quake loads them from YAML and runs them with the Sismic interpreter.
+- 🪨 **[Rosetta](https://github.com/glacier-project/sysmlc-rosetta)** generates
+  Lingua Franca (LF) programs. Each state machine becomes a reactor whose
+  modes represent the states. The scripts compile the program before running it.
+
+Each of the [13 main examples](#explore-the-examples) has the same four
+scripts. Run them inside the example folder to compare the results.
+
+| Command | What SysMLC generates | How the script runs it |
+| --- | --- | --- |
+| `./run-quake` | Sismic statecharts (`.yaml`) | `quake-run` loads the YAML and simulates the model with Sismic. |
+| `./run-rosetta-python` | LF program targeting Python (`.lf`) | The LF compiler (`lfc`) builds the program, then Python runs it. |
+| `./run-rosetta-c` | LF program targeting C (`.lf`) | `lfc` builds a native executable that uses the reactor-c runtime. |
+| `./run-rosetta-uc` | LF program for reactor-uc (`.ulf`) | CMake invokes the reactor-uc compiler and builds a native executable that runs locally. |
+
+Without `SYSIDE_LICENSE_KEY`, the scripts use the files in `generated/`.
+With the key set, they first regenerate those files from `model/`.
 
 The extra [train-door lamp exercise](examples/train-door-lamp) uses only
 `./run-rosetta-uc`. It shows how a SysML model calls a C function to print
