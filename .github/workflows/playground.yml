@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: playground-${{ github.ref }}
@@ -16,6 +15,24 @@ concurrency:
 
 jobs:
   examples:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the pinned Dev Container and run the bundled examples
+        run: |
+          cli=(npx --yes @devcontainers/cli@0.92.0)
+          "${cli[@]}" up --workspace-folder .
+          "${cli[@]}" exec --workspace-folder . bash -ec './check_env.sh && bash .github/check-examples.sh'
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -45,7 +62,6 @@ jobs:
           '
 
       - name: Publish the tested toolchain to GHCR
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
