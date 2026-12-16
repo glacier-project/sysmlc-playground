@@ -16,6 +16,10 @@ Open the repository in a VS Code Dev Container or GitHub Codespaces to install
 the host tools automatically. The [ESP32 hardware demo](examples/train-door-esp32)
 requires a local ESP-IDF installation and a board.
 
+The Dev Container targets only `linux/amd64` because the pinned Syside version
+does not provide a Linux ARM64 build. On Apple Silicon, Docker needs x86-64
+emulation, which can slow down builds.
+
 Without a Syside key, the scripts run the bundled YAML or build the bundled
 LF programs. To include edits to SysML or external C files, set
 `SYSIDE_LICENSE_KEY` in the container environment or as a Codespaces secret

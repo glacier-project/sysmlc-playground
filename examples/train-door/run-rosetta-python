@@ -6,6 +6,7 @@ cd "$(dirname "$0")"
 # 1. SysML -> LF with Rosetta. Rosetta needs a Syside licence key; without one,
 #    the LF already in generated/rosetta/python is used.
 if [ -n "$SYSIDE_LICENSE_KEY" ]; then
+    mkdir -p generated/rosetta/python
     uv run --locked sysmlc rosetta build model --target python -o generated/rosetta/python \
         2> generated/rosetta/python/rosetta.log || { cat generated/rosetta/python/rosetta.log; exit 1; }
 else

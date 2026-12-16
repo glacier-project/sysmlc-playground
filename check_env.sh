@@ -10,8 +10,13 @@ if [[ $# -gt 1 || ( $# -eq 1 && $1 != --quake ) ]]; then
     exit 2
 fi
 
+cd "$(dirname "$0")" || exit 1
 echo "Running Quake or regenerating any example:"
 check "uv                    (runs sysmlc with Quake and Rosetta, pinned in pyproject.toml)" "command -v uv"
+if [[ $missing == 0 ]]; then
+    check "Quake train-door test (run uv sync --locked if missing)" \
+        "uv run --locked quake-run examples/train-door/generated/quake/trainDoorSystem.yaml"
+fi
 echo "Regenerating artifacts from SysML only:"
 [ -n "$SYSIDE_LICENSE_KEY" ] && echo "  ok       SYSIDE_LICENSE_KEY" || echo "  -        SYSIDE_LICENSE_KEY not set (free academic licence: https://sensmetry.com/plans/)"
 if [[ $1 == --quake ]]; then

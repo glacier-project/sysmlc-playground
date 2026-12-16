@@ -7,6 +7,7 @@ cd "$(dirname "$0")"
 # 1. SysML -> LF with Rosetta. Rosetta needs a Syside licence key; without one,
 #    the LF already in generated/rosetta/uc is used.
 if [ -n "$SYSIDE_LICENSE_KEY" ]; then
+    mkdir -p generated/rosetta/uc
     uv run --locked sysmlc rosetta build model --target uc --fast --timeout "20500 msec" -o generated/rosetta/uc \
         2> generated/rosetta/uc/rosetta.log || { cat generated/rosetta/uc/rosetta.log; exit 1; }
 else

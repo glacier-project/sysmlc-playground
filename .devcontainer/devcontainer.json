@@ -1,6 +1,10 @@
 {
   "name": "SysMLC Playground (Quake and Rosetta)",
-  "build": { "dockerfile": "Dockerfile" },
+  "build": {
+    "dockerfile": "Dockerfile",
+    "options": ["--platform=linux/amd64"]
+  },
+  "runArgs": ["--platform=linux/amd64"],
   "postCreateCommand": "uv sync --locked",
   "secrets": {
     "SYSIDE_LICENSE_KEY": {
