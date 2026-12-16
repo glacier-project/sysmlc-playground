@@ -2,8 +2,7 @@ package TrainDoorBoard {
     private import ScalarValues::*;
     private import SI::*;
 
-    // The edge of the board: one external function shows the door state on a lamp.
-    // Each platform has its own C file for it (boards/lamp_posix.c, boards/lamp_esp32.c).
+    // boards/lamp_posix.c prints the lamp color for each door state.
     // A calc def can only be called inside an expression, so it returns the mask.
     package Board {
         calc def setLamp { in mask : Integer; return : Integer; }   // off 0, red 1, green 2

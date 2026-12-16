@@ -31,8 +31,5 @@ check "cmake" "command -v cmake"
 echo "Rosetta reactor-uc only:"
 check "REACTOR_UC_PATH       (reactor-uc, tested with 344d5b26)" '[ -d "$REACTOR_UC_PATH" ]'
 check "reactor-uc compiler   (build it once: \$REACTOR_UC_PATH/ulf/bin/ulfc-dev --version)" '[ -x "$REACTOR_UC_PATH/ulf/build/install/lf-cli/bin/lfc" ]'
-echo "run-rosetta-esp32 only:"
-command -v riscv32-esp-elf-gcc > /dev/null && echo "  ok       ESP-IDF" || echo "  -        ESP-IDF not loaded (. ~/esp-template/esp-idf/export.sh)"
-ls /dev/ttyACM* > /dev/null 2>&1 && echo "  ok       board on USB" || echo "  -        no board on USB (on WSL, attach it from PowerShell: usbipd attach --wsl --busid 2-3)"
 
 exit $missing

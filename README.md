@@ -13,8 +13,7 @@ into Modal Reactors with Rosetta* (25 November 2026).
 ## Setup
 
 Open the repository in a VS Code Dev Container or GitHub Codespaces to install
-the host tools automatically. The [ESP32 hardware demo](examples/train-door-esp32)
-requires a local ESP-IDF installation and a board.
+the host tools automatically.
 
 The Dev Container targets only `linux/amd64` because the pinned Syside version
 does not provide a Linux ARM64 build. On Apple Silicon, Docker needs x86-64
@@ -40,7 +39,7 @@ For a local installation:
   `$REACTOR_UC_PATH/ulf/bin/ulfc-dev --version`.
 
 Run `./check_env.sh --quake` to check just the Quake prerequisites or
-`./check_env.sh` for the full host toolchain. ESP32 hardware is optional.
+`./check_env.sh` for the full host toolchain.
 
 ## Run an example
 
@@ -70,12 +69,9 @@ times, while the native traces highlight state changes.
 | [traffic-light](examples/traffic-light), [stopwatch](examples/stopwatch), [thermostat](examples/thermostat), [vending-machine](examples/vending-machine), [microwave](examples/microwave) | Small models from the paper's evaluation, one construct each. |
 | [milling-workcell](examples/milling-workcell), [batch-reactor](examples/batch-reactor), [charging-station](examples/charging-station), [level-crossing](examples/level-crossing) | The paper's case studies: nesting, parallel regions, cross-level priority, deep exit. |
 
-### Hardware integration
-
-The separate [ESP32-C6 demo](examples/train-door-esp32) connects the door
-to a lamp. Run `./run-rosetta-uc` to print the lamp colors locally.
-With ESP-IDF and a connected board, `./run-rosetta-esp32` builds and
-flashes the firmware.
+The [train-door lamp example](examples/train-door-lamp) shows how a SysML
+model calls a C function. Run `./examples/train-door-lamp/run-rosetta-uc` to
+print the lamp colors in your terminal.
 
 ## Editing the models in VS Code
 
