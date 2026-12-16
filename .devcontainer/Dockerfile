@@ -1,4 +1,4 @@
-# Everything the playground needs. Codespaces builds it.
+# Build the toolchain for GHCR. The Dev Container pins the published digest.
 FROM mcr.microsoft.com/devcontainers/python:1-3.12-bookworm
 
 # Drop the base image's Yarn package source. Its signing key has expired.

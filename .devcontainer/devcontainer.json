@@ -1,9 +1,6 @@
 {
   "name": "SysMLC Playground (Quake and Rosetta)",
-  "build": {
-    "dockerfile": "Dockerfile",
-    "options": ["--platform=linux/amd64"]
-  },
+  "image": "ghcr.io/glacier-project/sysmlc-playground@sha256:fa786f99a65859e6a65258ad136ef0bc5252099206cdca4ea1dea41ed8cde78f",
   "runArgs": ["--platform=linux/amd64"],
   "postCreateCommand": "uv sync --locked",
   "secrets": {
