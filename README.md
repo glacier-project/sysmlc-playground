@@ -117,6 +117,13 @@ to see the test pass again.
 | [Milling workcell](examples/milling-workcell) | Trace nested states and parallel operations across eight reactors. |
 | [Level crossing](examples/level-crossing) | See how the controller leaves nested states to enter a fail-safe state. |
 
+## Execution policy
+
+Why does moving one transition change the outcome of the pendulum test?
+Try [competing transitions](docs/execution-policy/transition-selection.md#p12-competing-transitions)
+or explore the [91 statechart execution rules](docs/execution-policy/README.md)
+covered by the SysMLC execution profile.
+
 ## Change a SysML model
 
 Open the example's `model/` directory and edit the SysML source. To compile
